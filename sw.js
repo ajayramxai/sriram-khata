@@ -1,5 +1,5 @@
 // Sriram Khata service worker: makes the app open offline once installed.
-const V = 'khata-v9';
+const V = 'khata-v10';
 const SHELL = ['./', './index.html', './manifest.webmanifest?v=2', './icon-v2.svg', './icon-192-v2.png', './icon-512-v2.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

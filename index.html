@@ -59,12 +59,13 @@ input,select,textarea{font:inherit;color:inherit}
 body.sheet-open .scroller{transform:scale(.94) translateY(12px);filter:brightness(.55);border-radius:28px;overflow:hidden}
 body.sheet-open .tabbar,body.sheet-open .topactions{opacity:0;pointer-events:none;transform:translateY(8px)}
 /* Collapsing title: a glass bar with the small centred title fades in once the big title scrolls away */
-.topbar{position:fixed;left:0;right:0;top:0;z-index:20;height:calc(var(--sat) + 54px);padding-top:var(--sat);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;border-radius:0}
+.topbar{position:fixed;left:0;right:0;top:0;z-index:20;height:calc(var(--sat) + 54px);padding:var(--sat) 112px 0;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .topbar.show{opacity:1}
 .topactions{position:fixed;right:16px;top:calc(var(--sat) + 10px);z-index:21;display:flex;gap:10px;transition:opacity .25s,transform .25s}
 .topactions .icon-btn{width:40px;height:40px}
 .wrap{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
 h1{font-size:34px;font-weight:700;letter-spacing:-.4px;margin:0}
+h1.long{font-size:28px;letter-spacing:-.3px}
 .top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
 .top .sub{color:var(--muted);font-size:15px;margin-top:2px}
 .icon-btn{width:40px;height:40px;border-radius:50%;background:var(--surface);display:grid;place-items:center;color:var(--accent);flex:none;transition:transform .15s}
@@ -329,7 +330,7 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.7.1';
 /* Drive backup endpoint: the Google Apps Script web app URL from apps-script/Code.gs (see DRIVE-SETUP.md). Empty = feature shows as "being set up". */
 const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || 'https://script.google.com/macros/s/AKfycbwk2wQQx9pLrEbh9pZc5NhZ4NjfL8S4d1V22_5YUunETNO7N5Hwz1lWIf5lUz3NwCxg/exec';   // the dev key lets a local build point at a test deployment
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
@@ -601,7 +602,8 @@ const isStandalone = () => matchMedia('(display-mode: standalone)').matches || n
 
 /* ───────────────────────── Rendering ───────────────────────── */
 const screen = document.getElementById('screen');
-const TITLES = { home: 'Khata', entries: 'Entries', insights: 'Insights', parties: 'Parties' };
+const SHOP_NAME = 'Sri Ram Automobiles';
+const TITLES = { home: SHOP_NAME, entries: 'Entries', insights: 'Insights', parties: 'Parties' };
 function render() {
   const fn = { home: viewHome, entries: viewEntries, insights: viewInsights, parties: viewParties }[TAB];
   screen.innerHTML = `<div class="wrap">${fn()}</div>`;
@@ -618,8 +620,8 @@ function renderTabs() {
   const tabs = [['home', 'Home', ICON.home], ['entries', 'Entries', ICON.list], ['insights', 'Insights', ICON.chart], ['parties', 'Parties', ICON.people]];
   document.getElementById('tabbar').innerHTML = tabs.map(([id, l, ic]) => `<button class="${TAB === id ? 'on' : ''}" data-act="tab" data-tab="${id}">${ic}<span>${l}</span></button>`).join('');
 }
-function topBar(title, sub) {
-  return `<div class="top"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>`;
+function topBar(title, sub, extra) {
+  return `<div class="top"><div><h1 class="${String(title).length > 12 ? 'long' : ''}">${esc(title)}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}${extra || ''}</div></div>`;
 }
 function pillNav(act, canPrev, canNext) {
   return `<div class="pillnav glass"><button class="arrow" data-act="${act}" data-v="-1" ${canPrev === false ? 'disabled' : ''}>${ICON.left}</button><button class="arrow" data-act="${act}" data-v="1" ${canNext ? '' : 'disabled'}>${ICON.right}</button></div>`;
@@ -658,7 +660,9 @@ function viewHome() {
   const dues = dueList();
   const recent = sortEntries(S.entries).slice(0, 6);
   const dateStr = parse(t).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
-  let html = topBar('Khata', dateStr);
+  const todayList = entriesIn(t, t), tt = totals(todayList);
+  const todayLine = todayList.length ? `<div class="sub num" style="margin-top:4px">Today: ${[tt.pay ? `<span class="good">${money(tt.pay)}</span> paid` : '', tt.buy ? `<span class="warn">${money(tt.buy)}</span> bought` : ''].filter(Boolean).join(' · ')}</div>` : '';
+  let html = topBar(SHOP_NAME, dateStr, todayLine);
 
   html += `<div class="actions">
     <button class="big pay" data-act="add" data-type="pay"><div class="ic">${ICON.up}</div><div><b>Payment</b><span>Money I gave</span></div></button>
