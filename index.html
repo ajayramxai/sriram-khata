@@ -326,7 +326,10 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
+/* Google Drive backup. Paste the OAuth Web client ID from Google Cloud here (it is public, not a secret). Empty = feature shows as "being set up". */
+const DRIVE_CLIENT_ID = '';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
 const CAT_COLORS = ['#64D2FF', '#FF9F0A', '#BF5AF2', '#30D158', '#FF375F', '#40C8E0', '#FFD60A', '#0A84FF', '#98989F'];
 
@@ -342,7 +345,7 @@ function defaults() {
       { id: 'c_spare', name: 'Spare parts', subs: ['Engine oil', 'Mobile'] },
     ],
     entries: [],
-    settings: { lastBackup: null, lastAutoBackup: null, persisted: false },
+    settings: { lastBackup: null, lastAutoBackup: null, persisted: false, lastChange: 0, drive: null, nudgeSnooze: 0 },
   };
 }
 function load() {
@@ -354,7 +357,8 @@ function load() {
   } catch (e) { return defaults(); }
 }
 let S = load();
-function save() {
+function save(meta) {
+  if (!meta) { S.settings.lastChange = Date.now(); scheduleDriveSync(); }
   localStorage.setItem(KEY, JSON.stringify(S));
   if (!S.settings.persisted && navigator.storage && navigator.storage.persist) {
     navigator.storage.persist().then(ok => { if (ok) { S.settings.persisted = true; localStorage.setItem(KEY, JSON.stringify(S)); } }).catch(() => {});
@@ -567,6 +571,7 @@ function dueInfo(p) {
 }
 function advanceDue(p, fromDate) {
   if (!p.nextDue) return;
+  p.dueAmount = null;
   if (!p.cycle || p.cycle.every === 'none') { p.nextDue = null; return; }
   let guard = 0;
   while (p.nextDue <= fromDate && guard++ < 600) p.nextDue = cycleStep(p.nextDue, p.cycle.every);
@@ -664,13 +669,13 @@ function viewHome() {
     html += `<div class="card due-hero">
       <div style="display:flex;justify-content:space-between;align-items:center"><span class="eyebrow">Payments due</span><span class="muted small">${dues.length} ${dues.length === 1 ? 'party' : 'parties'}</span></div>
       <div class="name">${esc(p.name)}</div>
-      <div class="meta num">${p.cycle && p.cycle.amount ? money(p.cycle.amount) + ' · ' : ''}${cycleWord(p.cycle.every)} · <span class="${col}">${relDue(d.days)}</span></div>
-      <div class="foot-row"><span class="muted small">${rest.length ? `Then ${esc(rest[0].p.name)}${rest.length > 1 ? ` and ${rest.length - 1} more` : ''}` : 'Nothing else due this week'}</span><button class="pill-btn" data-act="payDue" data-id="${p.id}">Pay ${p.cycle && p.cycle.amount ? '₹' + short(p.cycle.amount) : ''}</button></div>
+      <div class="meta num">${dueAmount(p) ? money(dueAmount(p)) + ' · ' : ''}${cycleWord(p.cycle.every)} · <span class="${col}">${relDue(d.days)}</span></div>
+      <div class="foot-row"><span class="muted small">${rest.length ? `Then ${esc(rest[0].p.name)}${rest.length > 1 ? ` and ${rest.length - 1} more` : ''}` : 'Nothing else due this week'}</span><button class="pill-btn" data-act="payDue" data-id="${p.id}">Pay ${dueAmount(p) ? '₹' + short(dueAmount(p)) : ''}</button></div>
     </div>`;
     if (rest.length) html += `<div class="list">` + rest.map(({ p, d }) => `
       <div class="row">
         ${pdot(p)}
-        <div class="mid"><div class="t">${esc(p.name)}</div><div class="d">${p.cycle && p.cycle.amount ? money(p.cycle.amount) + ' · ' : ''}<span class="${d.status === 'overdue' ? 'bad' : d.status === 'today' ? 'accent' : ''}">${relDue(d.days)}</span></div></div>
+        <div class="mid"><div class="t">${esc(p.name)}</div><div class="d">${dueAmount(p) ? money(dueAmount(p)) + ' · ' : ''}<span class="${d.status === 'overdue' ? 'bad' : d.status === 'today' ? 'accent' : ''}">${relDue(d.days)}</span></div></div>
         <button class="pill-btn grey" data-act="payDue" data-id="${p.id}">Pay</button>
       </div>`).join('') + `</div>`;
   }
@@ -682,8 +687,10 @@ function viewHome() {
       <div class="tile"><div class="k">To pay</div><div class="v ${owed > 0 ? 'bad' : ''} num">₹${short(owed)}</div><div class="s">${owed > 0 ? 'all parties' : 'all settled'}</div></div>
     </div></div>`;
 
-  const nudge = backupNudge();
-  if (nudge) html += `<button class="card notice" data-act="backup" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Back up your khata</b><span>${nudge}</span></div><span class="pill-btn">Back up</span></button>`;
+  const d = dr();
+  if (driveCfg() && d && d.connected && d.needsTap) html += `<button class="card notice" data-act="driveBackupNow" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Back up to Google Drive</b><span>${d.error === 'error' ? 'Last try failed. ' : ''}One tap, then it runs on its own.</span></div><span class="pill-btn">Back up</span></button>`;
+  else if (driveCfg() && (!d || !d.connected) && S.entries.length >= 3 && Date.now() > (S.settings.nudgeSnooze || 0)) html += `<button class="card notice" data-act="settings" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Connect Google Drive</b><span>Automatic backup to your own Google account</span></div><span class="pill-btn">Connect</span></button>`;
+  else if (!driveCfg()) { const nudge = backupNudge(); if (nudge) html += `<button class="card notice" data-act="backup" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Back up your khata</b><span>${nudge}</span></div><span class="pill-btn">Back up</span></button>`; }
   if (deferredInstall && !isStandalone()) html += `<button class="card notice" data-act="install" style="text-align:left"><div class="ic">${ICON.phone}</div><div class="mid"><b>Install on this phone</b><span>Opens like an app, works offline</span></div><span class="pill-btn">Install</span></button>`;
 
   html += `<div class="section"><div class="sh"><h2>Recent</h2>${S.entries.length > 6 ? `<button class="link" data-act="tab" data-tab="entries">See all</button>` : ''}</div>`;
@@ -694,10 +701,11 @@ function viewHome() {
 }
 function backupNudge() {
   if (S.entries.length < 3) return null;
+  if (Date.now() < (S.settings.nudgeSnooze || 0)) return null;      // at most once a week; tapping Back up snoozes it
   const last = S.settings.lastBackup;
-  if (!last) return 'Save a copy to Google Drive or WhatsApp so nothing is lost if the phone is.';
+  if (!last) return 'Weekly reminder: save a copy to Drive or WhatsApp so nothing is lost if the phone is.';
   const days = Math.floor((Date.now() - last) / 864e5);
-  return days >= 7 ? `Last backup ${days} days ago.` : null;
+  return days >= 7 ? `Last backup ${days} days ago. Tap to send a fresh copy.` : null;
 }
 
 /* ── Entries ── */
@@ -905,7 +913,7 @@ function viewParties() {
   if (!list.length) { html += `<div class="card"><div class="empty"><b>${u.q ? 'No match' : 'No parties yet'}</b>${u.q ? '' : 'A party is anyone you pay or buy from. Add one here or while adding an entry.'}</div></div>`; return html; }
   html += `<div class="list">` + list.map(p => {
     const b = balance(p.id), d = dueInfo(p);
-    const sched = p.cycle && p.cycle.every !== 'none' && p.nextDue ? `${d ? relDue(d.days) : ''}${p.cycle.amount ? ' · ' + money(p.cycle.amount) : ''}` : (last[p.id] ? `Last entry ${dayLabel(last[p.id])}` : 'No entries yet');
+    const sched = p.cycle && p.cycle.every !== 'none' && p.nextDue ? `${d ? relDue(d.days) : ''}${dueAmount(p) ? ' · ' + money(dueAmount(p)) : ''}` : (last[p.id] ? `Last entry ${dayLabel(last[p.id])}` : 'No entries yet');
     return `<button class="row" data-act="openParty" data-id="${p.id}">${pdot(p)}<div class="mid"><div class="t">${esc(p.name)}</div><div class="d ${d && d.status === 'overdue' ? 'bad' : ''}">${sched}</div></div><div class="amt ${b > 0 ? 'bad' : b < 0 ? 'good' : 'muted'} num">${b ? money(Math.abs(b)) : '—'}<small>${b > 0 ? 'to pay' : b < 0 ? 'advance' : 'settled'}</small></div>${ICON.chev}</button>`;
   }).join('') + `</div>`;
   return html;
@@ -996,7 +1004,14 @@ function saveEntry() {
   if (F.type === 'pay') e.mode = F.mode; else { e.catId = F.catId; const c = cat(F.catId); e.sub = c && c.subs.includes(F.sub) ? F.sub : ''; }
   if (F.id) { const i = S.entries.findIndex(x => x.id === F.id); const old = S.entries[i]; e.ts = old ? old.ts : e.ts; S.entries[i] = e; }
   else S.entries.push(e);
-  if (e.type === 'pay') { const p = party(e.partyId); if (p && p.nextDue && e.date >= p.nextDue) advanceDue(p, e.date); }
+  if (e.type === 'pay' && !F.id) {
+    const p = party(e.partyId);
+    if (p && p.nextDue && e.date >= p.nextDue) {
+      const due = dueAmount(p);
+      if (due && e.amount < due - 0.005) { p.dueAmount = Math.round((due - e.amount) * 100) / 100; toast(`${money(p.dueAmount)} still due to ${p.name}`); }
+      else advanceDue(p, e.date);
+    }
+  }
   save(); vibrate(12);
   closeSheet();
   toast(`${F.id ? 'Updated' : 'Saved'} ${money(amt)} · ${pname(e.partyId)}`);
@@ -1008,9 +1023,10 @@ function saveEntry() {
 let P = null;
 function openParty(id) {
   const p = party(id); if (!p) return;
-  P = { id, name: p.name, every: (p.cycle && p.cycle.every) || 'none', amount: p.cycle && p.cycle.amount ? String(p.cycle.amount) : '', nextDue: p.nextDue || today(), err: '', edit: false };
+  P = { id, name: p.name, every: (p.cycle && p.cycle.every) || 'none', amount: p.cycle && p.cycle.amount ? String(p.cycle.amount) : '', nextDue: p.nextDue || today(), err: '', edit: false, editDue: false };
   openSheet(p.name, partyHtml(), { left: 'Close', right: { act: 'partyEditToggle', label: 'Edit' } });
 }
+function dueAmount(p) { return p.dueAmount != null && p.dueAmount > 0 ? p.dueAmount : (p.cycle && p.cycle.amount) || 0; }
 function partyHtml() {
   const p = party(P.id); const list = sortEntries(S.entries.filter(e => e.partyId === p.id)); const t = totals(list); const b = Math.round((t.buy - t.pay) * 100) / 100; const d = dueInfo(p);
   if (P.edit) return `
@@ -1024,7 +1040,9 @@ function partyHtml() {
     ${list.length ? `<div class="foot" style="text-align:center">This party has ${list.length} entries, so it can't be deleted.</div>` : `<button class="btn danger" data-act="partyDelete">Delete party</button>`}`;
   return `
     <div class="tiles"><div class="tile"><div class="k">Bought</div><div class="v warn num">₹${short(t.buy)}</div></div><div class="tile"><div class="k">Paid</div><div class="v good num">₹${short(t.pay)}</div></div><div class="tile"><div class="k">${b > 0 ? 'To pay' : b < 0 ? 'Advance' : 'Balance'}</div><div class="v ${b > 0 ? 'bad' : b < 0 ? 'good' : ''} num">₹${short(Math.abs(b))}</div></div></div>
-    <div class="card">${p.cycle && p.cycle.every !== 'none' && p.nextDue ? `<div class="notice"><div class="ic">${ICON.bell}</div><div class="mid"><b>${p.cycle.amount ? money(p.cycle.amount) + ' ' : ''}every ${cycleName(p.cycle.every)}</b><span class="${d && d.status === 'overdue' ? 'bad' : ''}">${d ? relDue(d.days) : ''} · ${fmtDate(p.nextDue, { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>${d && d.status !== 'later' ? `<button class="pill-btn grey" data-act="skipDue" data-id="${p.id}">Skip</button>` : ''}</div>` : `<div class="notice"><div class="ic">${ICON.bell}</div><div class="mid"><b>No regular payment</b><span>Tap Edit to set a weekly or monthly reminder.</span></div></div>`}</div>
+    <div class="card">${p.cycle && p.cycle.every !== 'none' && p.nextDue ? `<div class="notice"><div class="ic">${ICON.bell}</div><div class="mid"><b>Next: ${dueAmount(p) ? money(dueAmount(p)) : 'amount not set'}${p.dueAmount != null && p.dueAmount > 0 && p.dueAmount !== p.cycle.amount ? ' <span class="muted" style="font-weight:500">(usually ' + (p.cycle.amount ? money(p.cycle.amount) : '—') + ')</span>' : ''}</b><span class="${d && d.status === 'overdue' ? 'bad' : ''}">${d ? relDue(d.days) : ''} · ${fmtDate(p.nextDue, { weekday: 'short', day: 'numeric', month: 'short' })} · every ${cycleName(p.cycle.every)}</span></div></div>
+      ${P.editDue ? `<div class="inline-add"><div class="input"><span class="muted">₹</span><input type="text" inputmode="decimal" id="due-amt" value="${dueAmount(p) || ''}" placeholder="Amount due this time" autocomplete="off"></div><button class="pill-btn" data-act="dueAmountSave" data-id="${p.id}">Save</button></div><div class="foot">Only for this payment. After it is paid or skipped, it goes back to the usual ${p.cycle.amount ? money(p.cycle.amount) : 'amount'}.</div>` : ''}
+      <div class="btn-row"><button class="btn secondary" data-act="dueAmountEdit" data-id="${p.id}" style="min-height:44px;font-size:15px">${P.editDue ? 'Cancel' : 'Change this amount'}</button>${d && d.status !== 'later' ? `<button class="btn secondary" data-act="skipDue" data-id="${p.id}" style="min-height:44px;font-size:15px">Skip this time</button>` : ''}</div>` : `<div class="notice"><div class="ic">${ICON.bell}</div><div class="mid"><b>No regular payment</b><span>Tap Edit to set a weekly or monthly reminder.</span></div></div>`}</div>
     <div class="btn-row"><button class="btn primary" data-act="partyPay">Record payment</button><button class="btn secondary" data-act="partyBuy">Add purchase</button></div>
     <div class="section"><div class="sh"><h2 style="font-size:17px">History</h2><span class="muted small">${list.length} entries</span></div>
     ${list.length ? `<div class="list">${list.slice(0, 30).map(e => entryRow(e, { inParty: true })).join('')}</div>${list.length > 30 ? `<div class="foot" style="text-align:center">Showing the latest 30. See the Entries tab for all.</div>` : ''}` : `<div class="card"><div class="empty">No entries with this party yet.</div></div>`}</div>`;
@@ -1053,7 +1071,14 @@ function settingsSheet() {
   const last = S.settings.lastBackup ? `Last backup ${timeAgo(S.settings.lastBackup)}` : 'Never backed up';
   const auto = S.settings.lastAutoBackup ? `Auto copy in app: ${timeAgo(S.settings.lastAutoBackup)}` : 'Auto copy in app: not yet';
   openSheet('Settings', `
-    <div class="section"><div class="sh"><h2 style="font-size:17px">Backup</h2></div><div class="list">
+    <div class="section"><div class="sh"><h2 style="font-size:17px">Google Drive</h2></div><div class="list">
+      ${!driveCfg() ? `<div class="row"><div class="dot p">${ICON.cloud}</div><div class="mid"><div class="t">Automatic Drive backup</div><div class="d">Being set up</div></div></div>`
+      : !(S.settings.drive && S.settings.drive.connected) ? `<button class="row" data-act="driveConnect"><div class="dot p" style="color:var(--accent)">${ICON.cloud}</div><div class="mid"><div class="t">Connect Google Drive</div><div class="d">Backs up to your own Google account on its own</div></div>${ICON.chev}</button>`
+      : `<button class="row" data-act="driveBackupNow"><div class="dot p" style="color:var(--good)">${ICON.cloud}</div><div class="mid"><div class="t">Back up to Drive now</div><div class="d">${esc(S.settings.drive.email)} · ${S.settings.drive.lastUpload ? 'last ' + timeAgo(S.settings.drive.lastUpload) + (driveDue() ? ' · changes waiting' : ' · up to date') : 'not backed up yet'}</div></div>${ICON.chev}</button>
+         <button class="row" data-act="driveRestore"><div class="dot p">↺</div><div class="mid"><div class="t">Restore from Drive</div><div class="d">For a new phone, or after a mistake</div></div>${ICON.chev}</button>
+         <button class="row" data-act="driveDisconnect"><div class="dot p">×</div><div class="mid"><div class="t bad">Disconnect Google Drive</div></div></button>`}
+    </div><div class="foot" style="padding:0 4px">${driveCfg() ? 'Files go to a “Sriram Khata” folder in Drive: the ledger (with a copy for each month) and the bill photos. Only this app can see them.' : 'Google Drive backup will appear here once it is set up.'}</div></div>
+    <div class="section"><div class="sh"><h2 style="font-size:17px">Backup file</h2></div><div class="list">
       <button class="row" data-act="backup"><div class="dot p" style="color:var(--accent)">${ICON.cloud}</div><div class="mid"><div class="t">Back up now</div><div class="d">${last}</div></div>${ICON.chev}</button>
       <button class="row" data-act="restore"><div class="dot p">↺</div><div class="mid"><div class="t">Restore from a backup file</div><div class="d">Replaces what is on this phone</div></div>${ICON.chev}</button>
       <button class="row" data-act="csv"><div class="dot p">⇩</div><div class="mid"><div class="t">Export to Excel (CSV)</div><div class="d">${S.entries.length} entries</div></div>${ICON.chev}</button>
@@ -1085,6 +1110,7 @@ function catEditSheet(id) {
 function backupPayload() { return JSON.stringify({ app: 'sriram-khata', version: APP_VERSION, exported: new Date().toISOString(), data: S }); }
 function downloadBlob(name, blob) { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); }
 async function backup() {
+  S.settings.nudgeSnooze = Date.now() + 7 * 864e5; save(true);
   const name = `Khata backup ${today()}.json`;
   const data = backupPayload();
   const blob = new Blob([data], { type: 'application/json' });
@@ -1112,15 +1138,18 @@ function exportCsv() {
   downloadBlob(`Khata entries ${today()}.csv`, new Blob([csvText()], { type: 'text/csv;charset=utf-8' }));
   toast('CSV saved to Downloads');
 }
-function restoreFromText(text) {
-  let d; try { d = JSON.parse(text); } catch (e) { toast('That file is not a Khata backup'); return; }
+function restoreFromText(text, opts = {}) {
+  let d; try { d = JSON.parse(text); } catch (e) { toast('That file is not a Khata backup'); return false; }
   const data = d && d.app === 'sriram-khata' && d.data ? d.data : (d && Array.isArray(d.entries) && Array.isArray(d.parties) ? d : null);
-  if (!data) { toast('That file is not a Khata backup'); return; }
+  if (!data) { toast('That file is not a Khata backup'); return false; }
   const n = data.entries.length, when = d.exported ? new Date(d.exported).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'unknown date';
-  if (!confirm(`Restore ${n} entries and ${data.parties.length} parties from the backup of ${when}?\n\nThis replaces what is on this phone now (${S.entries.length} entries). A copy of the current data is kept for one undo.`)) return;
+  if (!opts.silent && !confirm(`Restore ${n} entries and ${data.parties.length} parties from the backup of ${when}?\n\nThis replaces what is on this phone now (${S.entries.length} entries). A copy of the current data is kept for one undo.`)) return false;
   localStorage.setItem(PREV, JSON.stringify(S));
+  const keepDrive = opts.keepDrive || null;
   S = Object.assign(defaults(), data, { settings: Object.assign(defaults().settings, data.settings || {}) });
+  if (keepDrive) S.settings.drive = keepDrive;
   save(); closeSheet(); render(); toast(`Restored ${n} entries`);
+  return true;
 }
 
 /* ───────────────────────── One-page summary image ───────────────────────── */
@@ -1179,6 +1208,147 @@ async function shareSummary() {
   const file = new File([blob], name, { type: 'image/png' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Khata summary' }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
   downloadBlob(name, blob); toast('Summary saved to Downloads');
+}
+
+/* ───────────────────────── Google Drive backup ─────────────────────────
+   Token model (Google Identity Services): a one-hour access token, requested in a popup that closes by itself when the
+   account is already signed in and consent was given. A popup needs a user tap, so the app asks for ONE tap when a backup
+   is due; after that tap, every save within the hour uploads silently. Files live in Drive → "Sriram Khata" folder:
+   "Khata backup.json" (rolling, Drive keeps revisions), one "Khata backup YYYY-MM.json" per month, and Bills/<photoId>.jpg. */
+let gToken = null, gTokenExp = 0, gisLoading = null, driveBusy = false, driveTimer = null;
+const driveCfg = () => !!DRIVE_CLIENT_ID;
+const dr = () => S.settings.drive;
+const tokenValid = () => !!gToken && Date.now() < gTokenExp - 60000;
+function loadGis() {
+  if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+  if (gisLoading) return gisLoading;
+  gisLoading = new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = () => res(); sc.onerror = () => { gisLoading = null; rej(new Error('offline')); }; document.head.appendChild(sc); });
+  return gisLoading;
+}
+async function getToken(interactive, hint) {
+  if (tokenValid()) return gToken;
+  if (!navigator.onLine) throw new Error('offline');
+  await loadGis();
+  return new Promise((res, rej) => {
+    const tc = google.accounts.oauth2.initTokenClient({
+      client_id: DRIVE_CLIENT_ID, scope: DRIVE_SCOPE,
+      callback: r => { if (r && r.access_token) { gToken = r.access_token; gTokenExp = Date.now() + (Number(r.expires_in) || 3600) * 1000; res(gToken); } else rej(new Error((r && r.error) || 'no token')); },
+      error_callback: e => rej(new Error((e && e.type) || 'popup')),
+    });
+    const o = interactive ? { prompt: 'consent' } : { prompt: '' }; if (hint) o.hint = hint;
+    tc.requestAccessToken(o);
+  });
+}
+async function driveFetch(path, opts = {}, token) {
+  const r = await fetch('https://www.googleapis.com/' + path, Object.assign({}, opts, { headers: Object.assign({ Authorization: 'Bearer ' + token }, opts.headers || {}) }));
+  if (r.status === 401 || r.status === 403) { gToken = null; throw new Error('auth'); }
+  if (!r.ok) throw new Error('drive ' + r.status);
+  return r;
+}
+async function ensureFolder(token, name, parent) {
+  const q = `name='${name}' and mimeType='application/vnd.google-apps.folder' and trashed=false` + (parent ? ` and '${parent}' in parents` : '');
+  const r = await (await driveFetch('drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id)&pageSize=5', {}, token)).json();
+  if (r.files && r.files[0]) return r.files[0].id;
+  const c = await (await driveFetch('drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: parent ? [parent] : undefined }) }, token)).json();
+  return c.id;
+}
+function multipart(meta, blob) {
+  const b = 'khata' + Date.now().toString(36);
+  const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`, blob, `\r\n--${b}--`]);
+  return { headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body };
+}
+async function uploadFile(token, { id, name, parents, blob }) {
+  const mp = multipart(id ? { name } : { name, parents }, blob);
+  const r = await driveFetch(id ? `upload/drive/v3/files/${id}?uploadType=multipart&fields=id` : 'upload/drive/v3/files?uploadType=multipart&fields=id', { method: id ? 'PATCH' : 'POST', headers: mp.headers, body: mp.body }, token);
+  return (await r.json()).id;
+}
+function driveDue() { const d = dr(); if (!driveCfg() || !d || !d.connected) return false; return (S.settings.lastChange || 0) > (d.lastUploadChange || 0); }
+function driveStale() { const d = dr(); return d && d.connected && driveDue() && (Date.now() - (d.lastUpload || 0) > 20 * 3600e3); }
+function scheduleDriveSync() {
+  if (!driveDue() || !tokenValid()) return;
+  clearTimeout(driveTimer); driveTimer = setTimeout(() => driveBackup({ silent: true }), 4000);
+}
+async function driveBackup(opts = {}) {
+  const d = dr(); if (!driveCfg() || !d || !d.connected || driveBusy) return false;
+  driveBusy = true;
+  try {
+    const token = await getToken(false, d.email);
+    d.folderId = d.folderId || await ensureFolder(token, 'Sriram Khata');
+    const blob = new Blob([backupPayload()], { type: 'application/json' });
+    try { d.fileId = await uploadFile(token, { id: d.fileId, name: 'Khata backup.json', parents: [d.folderId], blob }); }
+    catch (e) { if (/404/.test(e.message)) d.fileId = await uploadFile(token, { name: 'Khata backup.json', parents: [d.folderId], blob }); else throw e; }
+    const ym = today().slice(0, 7);
+    if (d.snapshotMonth !== ym) { await uploadFile(token, { name: `Khata backup ${ym}.json`, parents: [d.folderId], blob }); d.snapshotMonth = ym; }
+    const done = new Set(d.photoIds || []); let n = 0;
+    for (const e of S.entries) for (const id of (e.photos || [])) {
+      if (done.has(id) || n >= 15) continue;
+      const rec = await photoGet(id); if (!rec) { done.add(id); continue; }
+      d.billsId = d.billsId || await ensureFolder(token, 'Bills', d.folderId);
+      await uploadFile(token, { name: `${id}.jpg`, parents: [d.billsId], blob: rec.blob }); done.add(id); n++;
+    }
+    d.photoIds = [...done];
+    d.lastUpload = Date.now(); d.lastUploadChange = S.settings.lastChange || 0; d.needsTap = false; d.error = '';
+    save(true);
+    if (!opts.silent) toast('Backed up to Google Drive');
+    if (TAB === 'home') render();
+    return true;
+  } catch (e) {
+    const m = String(e.message || e);
+    d.error = m === 'offline' ? 'offline' : (m === 'auth' || /popup|denied|no token|closed/i.test(m)) ? 'tap' : 'error';
+    d.needsTap = d.error !== 'offline'; d.lastError = m; save(true);
+    if (!opts.silent) toast(d.error === 'offline' ? 'No internet. Will back up later' : d.error === 'tap' ? 'Google sign-in needed, tap again' : 'Drive backup failed, will retry');
+    if (TAB === 'home') render();
+    return false;
+  } finally { driveBusy = false; }
+}
+async function driveConnect() {
+  if (!driveCfg()) return;
+  try {
+    const token = await getToken(true);
+    const about = await (await driveFetch('drive/v3/about?fields=user(emailAddress,displayName)', {}, token)).json();
+    S.settings.drive = { connected: true, email: about.user.emailAddress, name: about.user.displayName, folderId: null, fileId: null, billsId: null, photoIds: [], lastUpload: 0, lastUploadChange: -1, snapshotMonth: '', needsTap: false, error: '' };
+    save(true); settingsSheet();
+    await driveBackup({}); settingsSheet(); render();
+  } catch (e) { toast(String(e.message) === 'offline' ? 'No internet' : 'Could not connect Google Drive'); }
+}
+function driveDisconnect() {
+  if (!confirm('Disconnect Google Drive? Backups already in Drive stay there.')) return;
+  try { if (gToken && window.google) google.accounts.oauth2.revoke(gToken, () => {}); } catch (e) {}
+  gToken = null; S.settings.drive = null; save(true); settingsSheet(); render(); toast('Google Drive disconnected');
+}
+async function driveRestoreSheet() {
+  const d = dr(); if (!d || !d.connected) return;
+  try {
+    const token = await getToken(false, d.email);
+    d.folderId = d.folderId || await ensureFolder(token, 'Sriram Khata');
+    const q = `'${d.folderId}' in parents and name contains 'Khata backup' and trashed=false`;
+    const r = await (await driveFetch('drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=30', {}, token)).json();
+    const files = r.files || [];
+    openSheet('Restore from Drive', files.length ? `<div class="foot" style="padding:0 4px">Newest first. Restoring replaces what is on this phone; the current data is kept for one undo.</div><div class="list">${files.map(f => `<button class="row" data-act="driveRestorePick" data-id="${f.id}"><div class="dot p">${ICON.cloud}</div><div class="mid"><div class="t">${esc(f.name.replace(/\.json$/, ''))}</div><div class="d">${new Date(f.modifiedTime).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${Math.max(1, Math.round((+f.size || 0) / 1024))} KB</div></div>${ICON.chev}</button>`).join('')}</div>` : `<div class="card"><div class="empty"><b>No backups in Drive yet</b>Tap "Back up to Drive now" first.</div></div>`, { left: 'Back' });
+  } catch (e) { toast(String(e.message) === 'offline' ? 'No internet' : 'Google sign-in needed, tap again'); }
+}
+async function driveRestore(fileId) {
+  const d = dr(); if (!d) return;
+  try {
+    const token = await getToken(false, d.email);
+    const text = await (await driveFetch(`drive/v3/files/${fileId}?alt=media`, {}, token)).text();
+    const keep = Object.assign({}, d);
+    if (!restoreFromText(text, { keepDrive: keep })) return;
+    const missing = []; for (const e of S.entries) for (const id of (e.photos || [])) if (!(await photoGet(id))) missing.push(id);
+    if (!missing.length) return;
+    toast(`Restoring ${missing.length} bill photos…`);
+    const billsId = keep.billsId || await ensureFolder(token, 'Bills', keep.folderId);
+    const lst = await (await driveFetch('drive/v3/files?q=' + encodeURIComponent(`'${billsId}' in parents and trashed=false`) + '&fields=files(id,name)&pageSize=1000', {}, token)).json();
+    const byName = new Map((lst.files || []).map(f => [f.name, f.id])); let got = 0;
+    for (const id of missing) { const fid = byName.get(id + '.jpg'); if (!fid) continue; const blob = await (await driveFetch(`drive/v3/files/${fid}?alt=media`, {}, token)).blob(); await photoPut({ id, blob, ts: Date.now() }); got++; }
+    toast(`${got} of ${missing.length} photos restored`); render();
+  } catch (e) { toast('Restore failed: ' + (String(e.message) === 'offline' ? 'no internet' : 'try again')); }
+}
+function driveAutoCheck() {
+  const d = dr(); if (!driveCfg() || !d || !d.connected) return;
+  if (!driveDue()) return;
+  if (tokenValid()) { driveBackup({ silent: true }); return; }
+  if (driveStale() && !d.needsTap) { d.needsTap = true; save(true); if (TAB === 'home') render(); }
 }
 
 /* ───────────────────────── Toast ───────────────────────── */
@@ -1258,10 +1428,12 @@ function pickParty(id) {
 /* ───────────────────────── Actions ───────────────────────── */
 const ACT = {
   tab({ tab }) { TAB = tab; render(); screen.scrollTop = 0; },
-  settings() { settingsSheet(); },
+  settings() { if (driveCfg() && !(dr() && dr().connected)) { S.settings.nudgeSnooze = Date.now() + 7 * 864e5; save(true); } settingsSheet(); },
   add({ type }) { startForm(type); },
-  payDue({ id }) { const p = party(id); startForm('pay', { partyId: id, amount: p.cycle && p.cycle.amount ? String(p.cycle.amount) : '' }); },
-  skipDue({ id }) { const p = party(id); if (!p || !p.nextDue) return; p.nextDue = cycleStep(p.nextDue, p.cycle.every); save(); toast(`Next due ${fmtDate(p.nextDue)}`); refreshParty(); render(); },
+  payDue({ id }) { const p = party(id); startForm('pay', { partyId: id, amount: dueAmount(p) ? String(dueAmount(p)) : '' }); },
+  dueAmountEdit() { P.editDue = !P.editDue; refreshParty(); if (P.editDue) setTimeout(() => { const el = document.getElementById('due-amt'); if (el) { el.focus(); el.select(); } }, 50); },
+  dueAmountSave({ id }) { const p = party(id); const el = document.getElementById('due-amt'); const a = parseAmt(el ? el.value : ''); if (!isFinite(a) || a <= 0) { toast('Enter the amount'); return; } p.dueAmount = a; P.editDue = false; save(); refreshParty(); render(); toast(`This payment set to ${money(a)}`); },
+  skipDue({ id }) { const p = party(id); if (!p || !p.nextDue) return; p.nextDue = cycleStep(p.nextDue, p.cycle.every); p.dueAmount = null; save(); toast(`Next due ${fmtDate(p.nextDue)}`); refreshParty(); render(); },
   editEntry({ id }) { const e = S.entries.find(x => x.id === id); if (!e) return; startForm(e.type, { id: e.id, amount: String(e.amount), date: e.date, partyId: e.partyId, mode: e.mode || 'cash', catId: e.catId || '', sub: e.sub || '', note: e.note || '', photos: (e.photos || []).slice() }); },
   deleteEntry() { if (!F || !F.id) return; const ex = S.entries.find(x => x.id === F.id); if (!confirm(`Delete this entry${ex && ex.photos ? ' and its bill photo' : ''}?`)) return; if (ex && ex.photos) ex.photos.forEach(id => photoDel(id).catch(() => {})); S.entries = S.entries.filter(x => x.id !== F.id); save(); closeSheet(); toast('Entry deleted'); render(); },
   saveEntry() { saveEntry(); },
@@ -1296,7 +1468,7 @@ const ACT = {
   pEvery({ v }) { P.every = v; if (v !== 'none' && !P.nextDue) P.nextDue = today(); refreshParty(); },
   partySave() { partySave(); },
   partyDelete() { const p = party(P.id); if (S.entries.some(e => e.partyId === p.id)) return; if (!confirm(`Delete ${p.name}?`)) return; S.parties = S.parties.filter(x => x.id !== p.id); save(); closeSheet(); render(); toast('Party deleted'); },
-  partyPay() { const id = P.id; const p = party(id); closeSheet(); setTimeout(() => startForm('pay', { partyId: id, amount: p.cycle && p.cycle.amount && dueInfo(p) && dueInfo(p).status !== 'later' ? String(p.cycle.amount) : '' }), 300); },
+  partyPay() { const id = P.id; const p = party(id); closeSheet(); setTimeout(() => startForm('pay', { partyId: id, amount: dueAmount(p) && dueInfo(p) && dueInfo(p).status !== 'later' ? String(dueAmount(p)) : '' }), 300); },
   partyBuy() { const id = P.id; closeSheet(); setTimeout(() => startForm('buy', { partyId: id }), 300); },
   newParty() { newPartySheet(); },
   newPartySave() { const el = document.getElementById('np-name'); const name = el.value.trim(); if (!name) { el.focus(); return; } const existed = S.parties.some(p => p.name.toLowerCase() === name.toLowerCase()); const p = addPartyByName(name); closeSheet(); render(); toast(existed ? `${p.name} already exists` : `Added ${p.name}`); setTimeout(() => openParty(p.id), 300); },
@@ -1305,6 +1477,11 @@ const ACT = {
   csv() { exportCsv(); },
   install() { if (!deferredInstall) return; deferredInstall.prompt(); deferredInstall.userChoice.then(() => { deferredInstall = null; render(); }); },
   shareSummary() { shareSummary(); },
+  driveConnect() { driveConnect(); },
+  driveBackupNow() { driveBackup({}); },
+  driveRestore() { driveRestoreSheet(); },
+  driveRestorePick({ id }) { driveRestore(id); },
+  driveDisconnect() { driveDisconnect(); },
   setTheme({ v }) { S.settings.theme = v; save(); applyTheme(); settingsSheet(); if (TAB === 'insights') drawChart(); },
   catEdit({ id }) { catEditSheet(id); },
   catAdd() { catEditSheet(null); },
@@ -1374,10 +1551,12 @@ document.addEventListener('keydown', ev => {
     else { const ex = S.parties.find(p => p.name.toLowerCase() === q); if (ex) pickParty(ex.id); else ACT.pickerAdd(); }
   }
   if (ev.key === 'Enter' && ev.target.id === 'np-name') ACT.newPartySave();
+  if (ev.key === 'Enter' && ev.target.id === 'due-amt') ACT.dueAmountSave({ id: P.id });
   if (ev.key === 'Enter' && ev.target.id === 'f-amount') { ev.target.blur(); }
 });
 window.addEventListener('resize', () => { if (TAB === 'insights') drawChart(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); driveAutoCheck(); } });
+window.addEventListener('online', () => driveAutoCheck());
 
 function applyTheme() {
   const th = S.settings.theme || 'dark';
@@ -1388,6 +1567,7 @@ function applyTheme() {
 applyTheme();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') { window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {})); }
 render();
+setTimeout(driveAutoCheck, 1500);
 </script>
 </body>
 </html>

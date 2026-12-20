@@ -14,10 +14,17 @@ One HTML file, no build step, no server, no account. Everything stays on the pho
 - **Summary page**: one button on Insights turns the period shown into a one-page image (totals, by party, by category, how you paid, still to pay) to save, share on WhatsApp, or print from the share sheet.
 - **Settings**: Back up now (share to WhatsApp / Drive, or save to Downloads), Restore, Export CSV, Share all bill photos, categories, Dark / Light appearance, install, erase.
 
+## Live link
+https://ajayramxai.github.io/sriram-khata/
+
 ## Install on Android
-1. Open the link in **Chrome**.
-2. Tap **⋮ → Install app** (or **Add to Home screen**).
-3. Open it from the home screen. It works offline.
+1. Open the link above in **Chrome**.
+2. Tap **⋮ (top right) → Install app** (older phones say **Add to Home screen**) → **Install**.
+3. Open **Khata** from the home screen. It opens full screen and works offline.
+4. Updates arrive on their own the next time the app is opened while online.
+
+## Google Drive backup
+See `DRIVE-SETUP.md` for the one-time setup and what the user taps.
 
 ## Data and backup
 - Data is stored in the browser's storage for this site (`localStorage`, key `sriram-khata-v1`). Installing the app makes Chrome treat that storage as persistent.
