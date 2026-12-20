@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#1C1C1E"/>
-  <rect x="136" y="104" width="240" height="304" rx="28" fill="#FFD60A"/>
-  <rect x="172" y="168" width="168" height="22" rx="11" fill="#1C1C1E"/>
-  <rect x="172" y="226" width="120" height="22" rx="11" fill="#1C1C1E"/>
-  <rect x="172" y="284" width="168" height="22" rx="11" fill="#1C1C1E"/>
-  <circle cx="340" cy="356" r="30" fill="#1C1C1E"/>
-  <path d="M326 356l10 10 20-22" stroke="#FFD60A" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B2B2E"/><stop offset="1" stop-color="#0C0C0E"/></linearGradient>
+    <linearGradient id="y" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE23A"/><stop offset="1" stop-color="#FFB800"/></linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity=".45"/></filter>
+    <filter id="gs" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000" flood-opacity=".35"/></filter>
+  </defs>
+  <rect width="512" height="512" rx="114" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="176.0" fill="none" stroke="#303033" stroke-width="50.0"/>
+  <circle cx="256" cy="256" r="176.0" fill="none" stroke="url(#y)" stroke-width="50.0" stroke-linecap="round" stroke-dasharray="906.8 1105.8" transform="rotate(-90 256 256)" filter="url(#sh)"/>
+  <text x="258" y="343" text-anchor="middle" font-family="-apple-system, 'SF Pro Display', 'Helvetica Neue', Roboto, Arial, sans-serif" font-size="252" font-weight="700" fill="#fff" filter="url(#gs)">₹</text>
 </svg>

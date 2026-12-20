@@ -326,10 +326,9 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.3';
-/* Google Drive backup. Paste the OAuth Web client ID from Google Cloud here (it is public, not a secret). Empty = feature shows as "being set up". */
-const DRIVE_CLIENT_ID = '';
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const APP_VERSION = '1.4';
+/* Drive backup endpoint: the Google Apps Script web app URL from apps-script/Code.gs (see DRIVE-SETUP.md). Empty = feature shows as "being set up". */
+const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || '';   // the dev key lets a local build point at a test deployment
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
 const CAT_COLORS = ['#64D2FF', '#FF9F0A', '#BF5AF2', '#30D158', '#FF375F', '#40C8E0', '#FFD60A', '#0A84FF', '#98989F'];
 
@@ -345,7 +344,7 @@ function defaults() {
       { id: 'c_spare', name: 'Spare parts', subs: ['Engine oil', 'Mobile'] },
     ],
     entries: [],
-    settings: { lastBackup: null, lastAutoBackup: null, persisted: false, lastChange: 0, drive: null, nudgeSnooze: 0 },
+    settings: { lastBackup: null, lastAutoBackup: null, persisted: false, lastChange: 0, sync: null, nudgeSnooze: 0 },
   };
 }
 function load() {
@@ -358,7 +357,7 @@ function load() {
 }
 let S = load();
 function save(meta) {
-  if (!meta) { S.settings.lastChange = Date.now(); scheduleDriveSync(); }
+  if (!meta) { S.settings.lastChange = Date.now(); scheduleSync(); }
   localStorage.setItem(KEY, JSON.stringify(S));
   if (!S.settings.persisted && navigator.storage && navigator.storage.persist) {
     navigator.storage.persist().then(ok => { if (ok) { S.settings.persisted = true; localStorage.setItem(KEY, JSON.stringify(S)); } }).catch(() => {});
@@ -687,10 +686,10 @@ function viewHome() {
       <div class="tile"><div class="k">To pay</div><div class="v ${owed > 0 ? 'bad' : ''} num">₹${short(owed)}</div><div class="s">${owed > 0 ? 'all parties' : 'all settled'}</div></div>
     </div></div>`;
 
-  const d = dr();
-  if (driveCfg() && d && d.connected && d.needsTap) html += `<button class="card notice" data-act="driveBackupNow" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Back up to Google Drive</b><span>${d.error === 'error' ? 'Last try failed. ' : ''}One tap, then it runs on its own.</span></div><span class="pill-btn">Back up</span></button>`;
-  else if (driveCfg() && (!d || !d.connected) && S.entries.length >= 3 && Date.now() > (S.settings.nudgeSnooze || 0)) html += `<button class="card notice" data-act="settings" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Connect Google Drive</b><span>Automatic backup to your own Google account</span></div><span class="pill-btn">Connect</span></button>`;
-  else if (!driveCfg()) { const nudge = backupNudge(); if (nudge) html += `<button class="card notice" data-act="backup" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Back up your khata</b><span>${nudge}</span></div><span class="pill-btn">Back up</span></button>`; }
+  const sc = sy();
+  if (syncProblem()) html += `<button class="card notice" data-act="syncNow" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Backup is not reaching Drive</b><span>Since ${sc.lastOk ? timeAgo(sc.lastOk) : 'the start'}. Tap to try again.</span></div><span class="pill-btn">Retry</span></button>`;
+  else if (syncCfg() && !(sc && sc.code) && S.entries.length >= 3 && Date.now() > (S.settings.nudgeSnooze || 0)) html += `<button class="card notice" data-act="settings" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Turn on Drive backup</b><span>Enter the backup code once; after that it runs by itself</span></div><span class="pill-btn">Set up</span></button>`;
+  else if (!syncCfg()) { const nudge = backupNudge(); if (nudge) html += `<button class="card notice" data-act="backup" style="text-align:left"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Back up your khata</b><span>${nudge}</span></div><span class="pill-btn">Back up</span></button>`; }
   if (deferredInstall && !isStandalone()) html += `<button class="card notice" data-act="install" style="text-align:left"><div class="ic">${ICON.phone}</div><div class="mid"><b>Install on this phone</b><span>Opens like an app, works offline</span></div><span class="pill-btn">Install</span></button>`;
 
   html += `<div class="section"><div class="sh"><h2>Recent</h2>${S.entries.length > 6 ? `<button class="link" data-act="tab" data-tab="entries">See all</button>` : ''}</div>`;
@@ -1071,13 +1070,13 @@ function settingsSheet() {
   const last = S.settings.lastBackup ? `Last backup ${timeAgo(S.settings.lastBackup)}` : 'Never backed up';
   const auto = S.settings.lastAutoBackup ? `Auto copy in app: ${timeAgo(S.settings.lastAutoBackup)}` : 'Auto copy in app: not yet';
   openSheet('Settings', `
-    <div class="section"><div class="sh"><h2 style="font-size:17px">Google Drive</h2></div><div class="list">
-      ${!driveCfg() ? `<div class="row"><div class="dot p">${ICON.cloud}</div><div class="mid"><div class="t">Automatic Drive backup</div><div class="d">Being set up</div></div></div>`
-      : !(S.settings.drive && S.settings.drive.connected) ? `<button class="row" data-act="driveConnect"><div class="dot p" style="color:var(--accent)">${ICON.cloud}</div><div class="mid"><div class="t">Connect Google Drive</div><div class="d">Backs up to your own Google account on its own</div></div>${ICON.chev}</button>`
-      : `<button class="row" data-act="driveBackupNow"><div class="dot p" style="color:var(--good)">${ICON.cloud}</div><div class="mid"><div class="t">Back up to Drive now</div><div class="d">${esc(S.settings.drive.email)} · ${S.settings.drive.lastUpload ? 'last ' + timeAgo(S.settings.drive.lastUpload) + (driveDue() ? ' · changes waiting' : ' · up to date') : 'not backed up yet'}</div></div>${ICON.chev}</button>
-         <button class="row" data-act="driveRestore"><div class="dot p">↺</div><div class="mid"><div class="t">Restore from Drive</div><div class="d">For a new phone, or after a mistake</div></div>${ICON.chev}</button>
-         <button class="row" data-act="driveDisconnect"><div class="dot p">×</div><div class="mid"><div class="t bad">Disconnect Google Drive</div></div></button>`}
-    </div><div class="foot" style="padding:0 4px">${driveCfg() ? 'Files go to a “Sriram Khata” folder in Drive: the ledger (with a copy for each month) and the bill photos. Only this app can see them.' : 'Google Drive backup will appear here once it is set up.'}</div></div>
+    <div class="section"><div class="sh"><h2 style="font-size:17px">Drive backup</h2></div><div class="list">
+      ${!syncCfg() ? `<div class="row"><div class="dot p">${ICON.cloud}</div><div class="mid"><div class="t">Automatic Drive backup</div><div class="d">Being set up</div></div></div>`
+      : !(S.settings.sync && S.settings.sync.code) ? `<button class="row" data-act="syncConnect"><div class="dot p" style="color:var(--accent)">${ICON.cloud}</div><div class="mid"><div class="t">Turn on Drive backup</div><div class="d">Enter the backup code once</div></div>${ICON.chev}</button>`
+      : `<button class="row" data-act="syncNow"><div class="dot p" style="color:${syncProblem() ? 'var(--bad)' : 'var(--good)'}">${ICON.cloud}</div><div class="mid"><div class="t">Drive backup is on</div><div class="d">${esc(syncStatusText())}</div></div>${ICON.chev}</button>
+         <button class="row" data-act="syncRestore"><div class="dot p">↺</div><div class="mid"><div class="t">Restore from Drive</div><div class="d">For a new phone, or after a mistake</div></div>${ICON.chev}</button>
+         <button class="row" data-act="syncConnect"><div class="dot p">⋯</div><div class="mid"><div class="t">Change backup code</div></div>${ICON.chev}</button>`}
+    </div><div class="foot" style="padding:0 4px">${syncCfg() ? 'Every change is copied to a “Sriram Khata” folder in the owner’s Google Drive, with a copy for each month and the bill photos. Nothing to sign in to on this phone.' : 'Drive backup will appear here once it is set up.'}</div></div>
     <div class="section"><div class="sh"><h2 style="font-size:17px">Backup file</h2></div><div class="list">
       <button class="row" data-act="backup"><div class="dot p" style="color:var(--accent)">${ICON.cloud}</div><div class="mid"><div class="t">Back up now</div><div class="d">${last}</div></div>${ICON.chev}</button>
       <button class="row" data-act="restore"><div class="dot p">↺</div><div class="mid"><div class="t">Restore from a backup file</div><div class="d">Replaces what is on this phone</div></div>${ICON.chev}</button>
@@ -1092,7 +1091,7 @@ function settingsSheet() {
       ${deferredInstall && !isStandalone() ? `<button class="row" data-act="install"><div class="dot p">${ICON.phone}</div><div class="mid"><div class="t">Install on this phone</div><div class="d">Adds an icon, opens full screen</div></div>${ICON.chev}</button>` : `<div class="row"><div class="dot p">${ICON.phone}</div><div class="mid"><div class="t">${isStandalone() ? 'Installed' : 'Install'}</div><div class="d">${isStandalone() ? 'Running as an app' : 'Chrome menu ⋮ → Add to Home screen / Install app'}</div></div></div>`}
       <div class="row"><div class="dot p">i</div><div class="mid"><div class="t">Sriram Khata ${APP_VERSION}</div><div class="d">${S.entries.length} entries · ${S.parties.length} parties · storage ${S.settings.persisted ? 'protected' : 'standard'}</div></div></div>
     </div></div>
-    <button class="btn danger" data-act="wipe">Erase everything on this phone</button>`, { left: 'Done' });
+    `, { left: 'Done' });
 }
 function timeAgo(ts) { const d = Math.floor((Date.now() - ts) / 864e5); return d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; }
 function catEditSheet(id) {
@@ -1145,9 +1144,9 @@ function restoreFromText(text, opts = {}) {
   const n = data.entries.length, when = d.exported ? new Date(d.exported).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'unknown date';
   if (!opts.silent && !confirm(`Restore ${n} entries and ${data.parties.length} parties from the backup of ${when}?\n\nThis replaces what is on this phone now (${S.entries.length} entries). A copy of the current data is kept for one undo.`)) return false;
   localStorage.setItem(PREV, JSON.stringify(S));
-  const keepDrive = opts.keepDrive || null;
+  const keepSync = opts.keepSync || null;
   S = Object.assign(defaults(), data, { settings: Object.assign(defaults().settings, data.settings || {}) });
-  if (keepDrive) S.settings.drive = keepDrive;
+  if (keepSync) S.settings.sync = keepSync;
   save(); closeSheet(); render(); toast(`Restored ${n} entries`);
   return true;
 }
@@ -1210,146 +1209,104 @@ async function shareSummary() {
   downloadBlob(name, blob); toast('Summary saved to Downloads');
 }
 
-/* ───────────────────────── Google Drive backup ─────────────────────────
-   Token model (Google Identity Services): a one-hour access token, requested in a popup that closes by itself when the
-   account is already signed in and consent was given. A popup needs a user tap, so the app asks for ONE tap when a backup
-   is due; after that tap, every save within the hour uploads silently. Files live in Drive → "Sriram Khata" folder:
-   "Khata backup.json" (rolling, Drive keeps revisions), one "Khata backup YYYY-MM.json" per month, and Bills/<photoId>.jpg. */
-let gToken = null, gTokenExp = 0, gisLoading = null, driveBusy = false, driveTimer = null;
-const driveCfg = () => !!DRIVE_CLIENT_ID;
-const dr = () => S.settings.drive;
-const tokenValid = () => !!gToken && Date.now() < gTokenExp - 60000;
-function loadGis() {
-  if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
-  if (gisLoading) return gisLoading;
-  gisLoading = new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = () => res(); sc.onerror = () => { gisLoading = null; rej(new Error('offline')); }; document.head.appendChild(sc); });
-  return gisLoading;
+/* ───────────────────────── Drive backup through Ajay's Apps Script ─────────────────────────
+   No Google login on this phone. The app POSTs the ledger (and new bill photos) to a Google Apps Script web app that
+   runs as the owner's account and writes into that account's Drive → "Sriram Khata" folder. A pairing code typed once in
+   Settings must match the code inside the script, so nobody else can write there. Requests are plain fetches with a
+   text body (no preflight), so they run silently after every change while online. */
+const syncCfg = () => !!SYNC_URL;
+const sy = () => S.settings.sync;
+let syncTimer = null, syncBusy = false;
+async function syncPost(payload) {
+  const r = await fetch(SYNC_URL, { method: 'POST', body: JSON.stringify(payload), redirect: 'follow' });
+  if (!r.ok) throw new Error('http ' + r.status);
+  const j = await r.json(); if (!j.ok) throw new Error(j.error || 'rejected'); return j;
 }
-async function getToken(interactive, hint) {
-  if (tokenValid()) return gToken;
-  if (!navigator.onLine) throw new Error('offline');
-  await loadGis();
-  return new Promise((res, rej) => {
-    const tc = google.accounts.oauth2.initTokenClient({
-      client_id: DRIVE_CLIENT_ID, scope: DRIVE_SCOPE,
-      callback: r => { if (r && r.access_token) { gToken = r.access_token; gTokenExp = Date.now() + (Number(r.expires_in) || 3600) * 1000; res(gToken); } else rej(new Error((r && r.error) || 'no token')); },
-      error_callback: e => rej(new Error((e && e.type) || 'popup')),
-    });
-    const o = interactive ? { prompt: 'consent' } : { prompt: '' }; if (hint) o.hint = hint;
-    tc.requestAccessToken(o);
-  });
+async function syncGet(params) {
+  const r = await fetch(SYNC_URL + '?' + new URLSearchParams(params).toString(), { redirect: 'follow' });
+  if (!r.ok) throw new Error('http ' + r.status);
+  return r.json();
 }
-async function driveFetch(path, opts = {}, token) {
-  const r = await fetch('https://www.googleapis.com/' + path, Object.assign({}, opts, { headers: Object.assign({ Authorization: 'Bearer ' + token }, opts.headers || {}) }));
-  if (r.status === 401 || r.status === 403) { gToken = null; throw new Error('auth'); }
-  if (!r.ok) throw new Error('drive ' + r.status);
-  return r;
+const blobToB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+function syncDue() { const s = sy(); return syncCfg() && !!(s && s.code) && (S.settings.lastChange || 0) > (s.lastOkChange || 0); }
+function pendingPhotos() { const s = sy(); const done = new Set((s && s.photoIds) || []); let n = 0; for (const e of S.entries) for (const id of (e.photos || [])) if (!done.has(id)) n++; return n; }
+function scheduleSync(delay = 5000) {
+  if (!syncCfg() || !(sy() && sy().code) || !navigator.onLine) return;
+  if (!syncDue() && !pendingPhotos()) return;
+  clearTimeout(syncTimer); syncTimer = setTimeout(() => runSync({ silent: true }), delay);
 }
-async function ensureFolder(token, name, parent) {
-  const q = `name='${name}' and mimeType='application/vnd.google-apps.folder' and trashed=false` + (parent ? ` and '${parent}' in parents` : '');
-  const r = await (await driveFetch('drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id)&pageSize=5', {}, token)).json();
-  if (r.files && r.files[0]) return r.files[0].id;
-  const c = await (await driveFetch('drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: parent ? [parent] : undefined }) }, token)).json();
-  return c.id;
-}
-function multipart(meta, blob) {
-  const b = 'khata' + Date.now().toString(36);
-  const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`, blob, `\r\n--${b}--`]);
-  return { headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body };
-}
-async function uploadFile(token, { id, name, parents, blob }) {
-  const mp = multipart(id ? { name } : { name, parents }, blob);
-  const r = await driveFetch(id ? `upload/drive/v3/files/${id}?uploadType=multipart&fields=id` : 'upload/drive/v3/files?uploadType=multipart&fields=id', { method: id ? 'PATCH' : 'POST', headers: mp.headers, body: mp.body }, token);
-  return (await r.json()).id;
-}
-function driveDue() { const d = dr(); if (!driveCfg() || !d || !d.connected) return false; return (S.settings.lastChange || 0) > (d.lastUploadChange || 0); }
-function driveStale() { const d = dr(); return d && d.connected && driveDue() && (Date.now() - (d.lastUpload || 0) > 20 * 3600e3); }
-function scheduleDriveSync() {
-  if (!driveDue() || !tokenValid()) return;
-  clearTimeout(driveTimer); driveTimer = setTimeout(() => driveBackup({ silent: true }), 4000);
-}
-async function driveBackup(opts = {}) {
-  const d = dr(); if (!driveCfg() || !d || !d.connected || driveBusy) return false;
-  driveBusy = true;
+async function runSync(opts = {}) {
+  const s = sy(); if (!syncCfg() || !s || !s.code || syncBusy) return false;
+  if (!opts.force && !syncDue() && !pendingPhotos()) return true;
+  if (!navigator.onLine) { s.error = 'offline'; s.lastTry = Date.now(); save(true); if (!opts.silent) toast('No internet. Will back up when online'); return false; }
+  syncBusy = true; const changeAt = S.settings.lastChange || 0;
   try {
-    const token = await getToken(false, d.email);
-    d.folderId = d.folderId || await ensureFolder(token, 'Sriram Khata');
-    const blob = new Blob([backupPayload()], { type: 'application/json' });
-    try { d.fileId = await uploadFile(token, { id: d.fileId, name: 'Khata backup.json', parents: [d.folderId], blob }); }
-    catch (e) { if (/404/.test(e.message)) d.fileId = await uploadFile(token, { name: 'Khata backup.json', parents: [d.folderId], blob }); else throw e; }
-    const ym = today().slice(0, 7);
-    if (d.snapshotMonth !== ym) { await uploadFile(token, { name: `Khata backup ${ym}.json`, parents: [d.folderId], blob }); d.snapshotMonth = ym; }
-    const done = new Set(d.photoIds || []); let n = 0;
+    if (opts.force || syncDue()) await syncPost({ code: s.code, kind: 'ledger', data: backupPayload(), month: today().slice(0, 7), device: navigator.userAgent.slice(0, 60) });
+    const done = new Set(s.photoIds || []); let n = 0;
     for (const e of S.entries) for (const id of (e.photos || [])) {
-      if (done.has(id) || n >= 15) continue;
+      if (done.has(id) || n >= 8) continue;
       const rec = await photoGet(id); if (!rec) { done.add(id); continue; }
-      d.billsId = d.billsId || await ensureFolder(token, 'Bills', d.folderId);
-      await uploadFile(token, { name: `${id}.jpg`, parents: [d.billsId], blob: rec.blob }); done.add(id); n++;
+      await syncPost({ code: s.code, kind: 'photo', id, data: await blobToB64(rec.blob) }); done.add(id); n++;
     }
-    d.photoIds = [...done];
-    d.lastUpload = Date.now(); d.lastUploadChange = S.settings.lastChange || 0; d.needsTap = false; d.error = '';
-    save(true);
-    if (!opts.silent) toast('Backed up to Google Drive');
-    if (TAB === 'home') render();
+    s.photoIds = [...done]; s.lastOk = Date.now(); s.lastOkChange = changeAt; s.error = ''; save(true);
+    if (!opts.silent) toast('Backed up to Drive');
+    if (pendingPhotos()) scheduleSync(3000);
     return true;
   } catch (e) {
-    const m = String(e.message || e);
-    d.error = m === 'offline' ? 'offline' : (m === 'auth' || /popup|denied|no token|closed/i.test(m)) ? 'tap' : 'error';
-    d.needsTap = d.error !== 'offline'; d.lastError = m; save(true);
-    if (!opts.silent) toast(d.error === 'offline' ? 'No internet. Will back up later' : d.error === 'tap' ? 'Google sign-in needed, tap again' : 'Drive backup failed, will retry');
-    if (TAB === 'home') render();
+    s.error = String(e.message || e); s.lastTry = Date.now(); save(true);
+    if (!opts.silent) toast(/wrong code/.test(s.error) ? 'Backup code is wrong' : 'Backup could not reach Drive, will retry');
     return false;
-  } finally { driveBusy = false; }
+  } finally { syncBusy = false; if (TAB === 'home') render(); }
 }
-async function driveConnect() {
-  if (!driveCfg()) return;
+function syncProblem() { const s = sy(); if (!syncCfg() || !s || !s.code) return false; if (!s.error || s.error === 'offline') return false; return Date.now() - (s.lastOk || 0) > 3 * 864e5; }
+function syncStatusText() {
+  const s = sy(); if (!s || !s.code) return '';
+  if (s.lastOk && !syncDue() && !pendingPhotos()) return 'Up to date · ' + agoText(s.lastOk);
+  if (s.error === 'offline' || !navigator.onLine) return 'Waiting for internet' + (s.lastOk ? ' · last ' + agoText(s.lastOk) : '');
+  if (s.error) return (/wrong code/.test(s.error) ? 'Code not accepted' : 'Could not reach Drive') + (s.lastOk ? ' · last ' + agoText(s.lastOk) : '') + ' · tap to retry';
+  return s.lastOk ? 'Changes waiting · last ' + agoText(s.lastOk) : 'First backup pending';
+}
+function agoText(ts) { const m = Math.floor((Date.now() - ts) / 60000); if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`; const h = Math.floor(m / 60); if (h < 24) return `${h} h ago`; return timeAgo(ts); }
+function syncConnectSheet() {
+  openSheet('Drive backup', `
+    <div class="card"><div class="notice"><div class="ic">${ICON.cloud}</div><div class="mid"><b>Backs up by itself</b><span>Every change goes to a “Sriram Khata” folder in the owner's Google Drive. No Google login on this phone.</span></div></div></div>
+    <div class="field"><label>Backup code</label><div class="input"><input type="text" id="sync-code" placeholder="Code given by Ajay" autocomplete="off" autocapitalize="characters" value="${esc((sy() && sy().code) || '')}"></div><div class="foot">The code lives inside the backup script, so only this app can write there.</div></div>
+    <button class="btn primary" data-act="syncConnectSave">Connect</button>`, { left: 'Back' });
+  setTimeout(() => { const el = document.getElementById('sync-code'); el && el.focus(); }, 320);
+}
+async function syncConnect(code) {
+  code = code.trim(); if (!code) { toast('Enter the backup code'); return; }
+  if (!navigator.onLine) { toast('No internet'); return; }
   try {
-    const token = await getToken(true);
-    const about = await (await driveFetch('drive/v3/about?fields=user(emailAddress,displayName)', {}, token)).json();
-    S.settings.drive = { connected: true, email: about.user.emailAddress, name: about.user.displayName, folderId: null, fileId: null, billsId: null, photoIds: [], lastUpload: 0, lastUploadChange: -1, snapshotMonth: '', needsTap: false, error: '' };
-    save(true); settingsSheet();
-    await driveBackup({}); settingsSheet(); render();
-  } catch (e) { toast(String(e.message) === 'offline' ? 'No internet' : 'Could not connect Google Drive'); }
+    const j = await syncGet({ code, action: 'ping' });
+    if (!j.ok) { toast(/wrong code/.test(j.error || '') ? 'That code is not right' : 'Backup script says: ' + (j.error || 'error')); return; }
+    S.settings.sync = { code, lastOk: 0, lastOkChange: -1, photoIds: [], error: '' }; save(true);
+    closeSheet(); toast('Connected. Backing up…'); await runSync({ force: true }); settingsSheet();
+  } catch (e) { toast('Could not reach the backup script'); }
 }
-function driveDisconnect() {
-  if (!confirm('Disconnect Google Drive? Backups already in Drive stay there.')) return;
-  try { if (gToken && window.google) google.accounts.oauth2.revoke(gToken, () => {}); } catch (e) {}
-  gToken = null; S.settings.drive = null; save(true); settingsSheet(); render(); toast('Google Drive disconnected');
-}
-async function driveRestoreSheet() {
-  const d = dr(); if (!d || !d.connected) return;
+async function syncRestoreSheet() {
+  const s = sy(); if (!s || !s.code) return;
   try {
-    const token = await getToken(false, d.email);
-    d.folderId = d.folderId || await ensureFolder(token, 'Sriram Khata');
-    const q = `'${d.folderId}' in parents and name contains 'Khata backup' and trashed=false`;
-    const r = await (await driveFetch('drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=30', {}, token)).json();
-    const files = r.files || [];
-    openSheet('Restore from Drive', files.length ? `<div class="foot" style="padding:0 4px">Newest first. Restoring replaces what is on this phone; the current data is kept for one undo.</div><div class="list">${files.map(f => `<button class="row" data-act="driveRestorePick" data-id="${f.id}"><div class="dot p">${ICON.cloud}</div><div class="mid"><div class="t">${esc(f.name.replace(/\.json$/, ''))}</div><div class="d">${new Date(f.modifiedTime).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${Math.max(1, Math.round((+f.size || 0) / 1024))} KB</div></div>${ICON.chev}</button>`).join('')}</div>` : `<div class="card"><div class="empty"><b>No backups in Drive yet</b>Tap "Back up to Drive now" first.</div></div>`, { left: 'Back' });
-  } catch (e) { toast(String(e.message) === 'offline' ? 'No internet' : 'Google sign-in needed, tap again'); }
+    const j = await syncGet({ code: s.code, action: 'list' });
+    const files = (j.files || []);
+    openSheet('Restore from Drive', files.length ? `<div class="foot" style="padding:0 4px">Newest first. Restoring replaces what is on this phone; the current data is kept for one undo.</div><div class="list">${files.map(f => `<button class="row" data-act="syncRestorePick" data-id="${esc(f.id)}"><div class="dot p">${ICON.cloud}</div><div class="mid"><div class="t">${esc(f.name.replace(/\.json$/, ''))}</div><div class="d">${new Date(f.modified).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${Math.max(1, Math.round((+f.size || 0) / 1024))} KB</div></div>${ICON.chev}</button>`).join('')}</div>` : `<div class="card"><div class="empty"><b>No backups in Drive yet</b>They appear here after the first backup.</div></div>`, { left: 'Back' });
+  } catch (e) { toast('Could not reach the backup script'); }
 }
-async function driveRestore(fileId) {
-  const d = dr(); if (!d) return;
+async function syncRestore(id) {
+  const s = sy(); if (!s) return;
   try {
-    const token = await getToken(false, d.email);
-    const text = await (await driveFetch(`drive/v3/files/${fileId}?alt=media`, {}, token)).text();
-    const keep = Object.assign({}, d);
-    if (!restoreFromText(text, { keepDrive: keep })) return;
-    const missing = []; for (const e of S.entries) for (const id of (e.photos || [])) if (!(await photoGet(id))) missing.push(id);
+    const r = await fetch(SYNC_URL + '?' + new URLSearchParams({ code: s.code, action: 'get', id }).toString(), { redirect: 'follow' });
+    const text = await r.text();
+    const keep = Object.assign({}, s);
+    if (!restoreFromText(text, { keepSync: keep })) return;
+    const missing = []; for (const e of S.entries) for (const id2 of (e.photos || [])) if (!(await photoGet(id2))) missing.push(id2);
     if (!missing.length) return;
-    toast(`Restoring ${missing.length} bill photos…`);
-    const billsId = keep.billsId || await ensureFolder(token, 'Bills', keep.folderId);
-    const lst = await (await driveFetch('drive/v3/files?q=' + encodeURIComponent(`'${billsId}' in parents and trashed=false`) + '&fields=files(id,name)&pageSize=1000', {}, token)).json();
-    const byName = new Map((lst.files || []).map(f => [f.name, f.id])); let got = 0;
-    for (const id of missing) { const fid = byName.get(id + '.jpg'); if (!fid) continue; const blob = await (await driveFetch(`drive/v3/files/${fid}?alt=media`, {}, token)).blob(); await photoPut({ id, blob, ts: Date.now() }); got++; }
+    toast(`Restoring ${missing.length} bill photos…`); let got = 0;
+    for (const pid of missing) { try { const pj = await syncGet({ code: s.code, action: 'photo', id: pid }); if (pj.ok && pj.data) { const bin = atob(pj.data); const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); await photoPut({ id: pid, blob: new Blob([arr], { type: 'image/jpeg' }), ts: Date.now() }); got++; } } catch (e) {} }
     toast(`${got} of ${missing.length} photos restored`); render();
-  } catch (e) { toast('Restore failed: ' + (String(e.message) === 'offline' ? 'no internet' : 'try again')); }
+  } catch (e) { toast('Restore failed, try again'); }
 }
-function driveAutoCheck() {
-  const d = dr(); if (!driveCfg() || !d || !d.connected) return;
-  if (!driveDue()) return;
-  if (tokenValid()) { driveBackup({ silent: true }); return; }
-  if (driveStale() && !d.needsTap) { d.needsTap = true; save(true); if (TAB === 'home') render(); }
-}
+function syncAutoCheck() { if (syncDue() || pendingPhotos()) scheduleSync(1500); }
 
 /* ───────────────────────── Toast ───────────────────────── */
 let toastT = null;
@@ -1428,7 +1385,7 @@ function pickParty(id) {
 /* ───────────────────────── Actions ───────────────────────── */
 const ACT = {
   tab({ tab }) { TAB = tab; render(); screen.scrollTop = 0; },
-  settings() { if (driveCfg() && !(dr() && dr().connected)) { S.settings.nudgeSnooze = Date.now() + 7 * 864e5; save(true); } settingsSheet(); },
+  settings() { if (syncCfg() && !(sy() && sy().code)) { S.settings.nudgeSnooze = Date.now() + 7 * 864e5; save(true); } settingsSheet(); },
   add({ type }) { startForm(type); },
   payDue({ id }) { const p = party(id); startForm('pay', { partyId: id, amount: dueAmount(p) ? String(dueAmount(p)) : '' }); },
   dueAmountEdit() { P.editDue = !P.editDue; refreshParty(); if (P.editDue) setTimeout(() => { const el = document.getElementById('due-amt'); if (el) { el.focus(); el.select(); } }, 50); },
@@ -1477,11 +1434,11 @@ const ACT = {
   csv() { exportCsv(); },
   install() { if (!deferredInstall) return; deferredInstall.prompt(); deferredInstall.userChoice.then(() => { deferredInstall = null; render(); }); },
   shareSummary() { shareSummary(); },
-  driveConnect() { driveConnect(); },
-  driveBackupNow() { driveBackup({}); },
-  driveRestore() { driveRestoreSheet(); },
-  driveRestorePick({ id }) { driveRestore(id); },
-  driveDisconnect() { driveDisconnect(); },
+  syncConnect() { syncConnectSheet(); },
+  syncConnectSave() { const el = document.getElementById('sync-code'); syncConnect(el ? el.value : ''); },
+  syncNow() { runSync({ force: true }); },
+  syncRestore() { syncRestoreSheet(); },
+  syncRestorePick({ id }) { syncRestore(id); },
   setTheme({ v }) { S.settings.theme = v; save(); applyTheme(); settingsSheet(); if (TAB === 'insights') drawChart(); },
   catEdit({ id }) { catEditSheet(id); },
   catAdd() { catEditSheet(null); },
@@ -1501,11 +1458,6 @@ const ACT = {
     if (navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files, title: 'Khata bill photos' }); } catch (err) {} return; }
     toast(files.length > 10 ? 'Sharing many files is not supported here; saving the first 10' : 'Saving photos to Downloads');
     files.slice(0, 10).forEach((f, i) => setTimeout(() => downloadBlob(f.name, f), i * 400));
-  },
-  wipe() {
-    if (S.entries.length && !confirm(`Erase all ${S.entries.length} entries and ${S.parties.length} parties from this phone?\n\nMake a backup first if you may need them.`)) return;
-    if (S.entries.length && !confirm('Really erase everything? This cannot be undone.')) return;
-    localStorage.setItem(PREV, JSON.stringify(S)); S = defaults(); save(); photoAll().then(all => all.forEach(r => photoDel(r.id))).catch(() => {}); closeSheet(); render(); toast('Everything erased');
   },
 };
 document.addEventListener('click', ev => {
@@ -1552,11 +1504,12 @@ document.addEventListener('keydown', ev => {
   }
   if (ev.key === 'Enter' && ev.target.id === 'np-name') ACT.newPartySave();
   if (ev.key === 'Enter' && ev.target.id === 'due-amt') ACT.dueAmountSave({ id: P.id });
+  if (ev.key === 'Enter' && ev.target.id === 'sync-code') ACT.syncConnectSave();
   if (ev.key === 'Enter' && ev.target.id === 'f-amount') { ev.target.blur(); }
 });
 window.addEventListener('resize', () => { if (TAB === 'insights') drawChart(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); driveAutoCheck(); } });
-window.addEventListener('online', () => driveAutoCheck());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); syncAutoCheck(); } });
+window.addEventListener('online', () => { syncAutoCheck(); if (TAB === 'home') render(); });
 
 function applyTheme() {
   const th = S.settings.theme || 'dark';
@@ -1567,7 +1520,7 @@ function applyTheme() {
 applyTheme();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') { window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {})); }
 render();
-setTimeout(driveAutoCheck, 1500);
+setTimeout(syncAutoCheck, 1500);
 </script>
 </body>
 </html>

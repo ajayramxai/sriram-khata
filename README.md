@@ -12,7 +12,7 @@ One HTML file, no build step, no server, no account. Everything stays on the pho
 - **Parties**: list with balance and next due, party sheet with totals, history, schedule (None / Weekly / 2 weeks / Monthly), record payment, skip a due date.
 - **Bill photos**: a camera button on every entry; photos are shrunk to about 1600 px and kept on the phone (IndexedDB). Tap a thumbnail to view full screen, share or delete. Entries with a photo show a small camera mark.
 - **Summary page**: one button on Insights turns the period shown into a one-page image (totals, by party, by category, how you paid, still to pay) to save, share on WhatsApp, or print from the share sheet.
-- **Settings**: Back up now (share to WhatsApp / Drive, or save to Downloads), Restore, Export CSV, Share all bill photos, categories, Dark / Light appearance, install, erase.
+- **Settings**: Drive backup (on / restore / change code), Back up now (share a file), Restore from a file, Export CSV, Share all bill photos, categories, Dark / Light appearance, install. There is deliberately no erase button.
 
 ## Live link
 https://ajayramxai.github.io/sriram-khata/
@@ -23,8 +23,8 @@ https://ajayramxai.github.io/sriram-khata/
 3. Open **Khata** from the home screen. It opens full screen and works offline.
 4. Updates arrive on their own the next time the app is opened while online.
 
-## Google Drive backup
-See `DRIVE-SETUP.md` for the one-time setup and what the user taps.
+## Drive backup
+Automatic, with no Google login on the phone: the app posts every change to a small Google Apps Script (`apps-script/Code.gs`) deployed in the owner's account, which writes into that account's Drive. See `DRIVE-SETUP.md`.
 
 ## Data and backup
 - Data is stored in the browser's storage for this site (`localStorage`, key `sriram-khata-v1`). Installing the app makes Chrome treat that storage as persistent.
