@@ -10,9 +10,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Khata">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest?v=2">
+<link rel="icon" href="icon-v2.svg?v=2" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192-v2.png">
 <style>
 /* Design: Apple dark system look. True black, grey cards, no outlines, yellow only for the primary action
    or the selected thing, green = paid, orange = purchased, red = overdue. System font, sentence case. */
@@ -327,7 +327,7 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.6.1';
 /* Drive backup endpoint: the Google Apps Script web app URL from apps-script/Code.gs (see DRIVE-SETUP.md). Empty = feature shows as "being set up". */
 const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || 'https://script.google.com/macros/s/AKfycbwk2wQQx9pLrEbh9pZc5NhZ4NjfL8S4d1V22_5YUunETNO7N5Hwz1lWIf5lUz3NwCxg/exec';   // the dev key lets a local build point at a test deployment
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
