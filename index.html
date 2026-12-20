@@ -330,7 +330,7 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 /* Drive backup endpoint: the Google Apps Script web app URL from apps-script/Code.gs (see DRIVE-SETUP.md). Empty = feature shows as "being set up". */
 const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || 'https://script.google.com/macros/s/AKfycbwk2wQQx9pLrEbh9pZc5NhZ4NjfL8S4d1V22_5YUunETNO7N5Hwz1lWIf5lUz3NwCxg/exec';   // the dev key lets a local build point at a test deployment
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
@@ -661,8 +661,9 @@ function viewHome() {
   const recent = sortEntries(S.entries).slice(0, 6);
   const dateStr = parse(t).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
   const todayList = entriesIn(t, t), tt = totals(todayList);
-  const todayLine = todayList.length ? `<div class="sub num" style="margin-top:4px">Today: ${[tt.pay ? `<span class="good">${money(tt.pay)}</span> paid` : '', tt.buy ? `<span class="warn">${money(tt.buy)}</span> bought` : ''].filter(Boolean).join(' · ')}</div>` : '';
-  let html = topBar(SHOP_NAME, dateStr, todayLine);
+  const todayBits = [tt.pay ? `<span class="good">${money(tt.pay)}</span> paid` : '', tt.buy ? `<span class="warn">${money(tt.buy)}</span> bought` : ''].filter(Boolean);
+  const dateShown = todayBits.length > 1 ? parse(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : dateStr;
+  let html = topBar(SHOP_NAME, `<span class="num">${dateShown}${todayBits.length ? ' · ' + todayBits.join(' · ') : ''}</span>`);
 
   html += `<div class="actions">
     <button class="big pay" data-act="add" data-type="pay"><div class="ic">${ICON.up}</div><div><b>Payment</b><span>Money I gave</span></div></button>
