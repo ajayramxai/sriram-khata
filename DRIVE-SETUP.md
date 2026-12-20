@@ -1,5 +1,7 @@
 # Drive backup: one-time setup (about 10 minutes, no login needed on the phone)
 
+> Status: deployed on 2026-12-20 under the owner's Google account as the Apps Script project "Sriram Khata backup"; its web app URL is in `SYNC_URL` in `index.html`. The pairing code is not stored in this repo.
+
 The app sends every change to a tiny Google Apps Script that you deploy in **your** Google account. The script writes the files into **your** Drive, in a folder called `Sriram Khata`. The phone never signs in to Google; it only needs the backup code you choose.
 
 ## Steps (on your Mac, signed in to the Google account that should hold the backups)

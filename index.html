@@ -326,9 +326,9 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 /* Drive backup endpoint: the Google Apps Script web app URL from apps-script/Code.gs (see DRIVE-SETUP.md). Empty = feature shows as "being set up". */
-const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || '';   // the dev key lets a local build point at a test deployment
+const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || 'https://script.google.com/macros/s/AKfycbwk2wQQx9pLrEbh9pZc5NhZ4NjfL8S4d1V22_5YUunETNO7N5Hwz1lWIf5lUz3NwCxg/exec';   // the dev key lets a local build point at a test deployment
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
 const CAT_COLORS = ['#64D2FF', '#FF9F0A', '#BF5AF2', '#30D158', '#FF375F', '#40C8E0', '#FFD60A', '#0A84FF', '#98989F'];
 
