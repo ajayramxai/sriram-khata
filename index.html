@@ -271,6 +271,8 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.7}
 .thumb.add svg{width:28px;height:28px}
 .thumb.add span{font-size:11px;font-weight:600;margin-top:2px}
 .row .cam{width:18px;height:18px;color:var(--muted);flex:none;margin-right:2px}
+.row.sub{padding-left:44px}
+.row.sub .dot{width:26px;height:26px;border-radius:8px;font-size:9px}
 .row .mini{width:42px;height:42px;border-radius:9px;object-fit:cover;background:var(--surface2);flex:none}
 .viewer{position:fixed;inset:0;z-index:70;background:#000;display:flex;flex-direction:column;opacity:0;transition:opacity .2s}
 .viewer.show{opacity:1}
@@ -327,7 +329,7 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.7';
 /* Drive backup endpoint: the Google Apps Script web app URL from apps-script/Code.gs (see DRIVE-SETUP.md). Empty = feature shows as "being set up". */
 const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || 'https://script.google.com/macros/s/AKfycbwk2wQQx9pLrEbh9pZc5NhZ4NjfL8S4d1V22_5YUunETNO7N5Hwz1lWIf5lUz3NwCxg/exec';   // the dev key lets a local build point at a test deployment
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
@@ -590,7 +592,7 @@ let TAB = 'home';
 const UI = {
   entries: { filter: 'all', month: today().slice(0, 7), q: '' },
   insights: { range: 'month', anchor: today(), from: addDays(today(), -29), to: today(), series: 'both', pick: -1 },
-  parties: { q: '' },
+  parties: { q: '', view: 'parties' },
 };
 let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; if (TAB === 'home') render(); });
@@ -604,7 +606,7 @@ function render() {
   const fn = { home: viewHome, entries: viewEntries, insights: viewInsights, parties: viewParties }[TAB];
   screen.innerHTML = `<div class="wrap">${fn()}</div>`;
   document.getElementById('topbar').textContent = TITLES[TAB];
-  document.getElementById('topactions').innerHTML = (TAB === 'parties' ? `<button class="icon-btn glass" data-act="newParty" aria-label="Add party">${ICON.plus}</button>` : '') + (TAB === 'home' ? `<button class="icon-btn glass" data-act="search" aria-label="Search">${ICON.search}</button>` : '') + `<button class="icon-btn glass" data-act="settings" aria-label="Settings">${ICON.gear}</button>`;
+  document.getElementById('topactions').innerHTML = (TAB === 'parties' ? `<button class="icon-btn glass" data-act="${UI.parties.view === 'cats' ? 'catAdd' : 'newParty'}" aria-label="Add">${ICON.plus}</button>` : '') + (TAB === 'home' ? `<button class="icon-btn glass" data-act="search" aria-label="Search">${ICON.search}</button>` : '') + `<button class="icon-btn glass" data-act="settings" aria-label="Settings">${ICON.gear}</button>`;
   renderTabs();
   onScroll();
   if (TAB === 'insights') drawChart();
@@ -903,13 +905,27 @@ function drawChart() {
 }
 
 /* ── Parties ── */
+function catStats(id) {
+  const all = S.entries.filter(e => e.type === 'buy' && e.catId === id); const t = today();
+  return { count: all.length, total: sum(all, e => e.amount), month: sum(all.filter(e => e.date >= monthStart(t)), e => e.amount) };
+}
+function viewCategories() {
+  let html = topBar('Categories', `${S.cats.length} categories`);
+  html += `<div class="seg">${[['parties', 'Parties'], ['cats', 'Categories']].map(([k, l]) => `<button class="${UI.parties.view === k ? 'on' : ''}" data-act="partiesView" data-v="${k}">${l}</button>`).join('')}</div>`;
+  if (!S.cats.length) return html + `<div class="card"><div class="empty"><b>No categories</b>Tap + to add one.</div></div>`;
+  html += `<div class="list">` + S.cats.map(c => { const st = catStats(c.id); return `<button class="row" data-act="openCat" data-id="${c.id}">${cdot(c)}<div class="mid"><div class="t">${esc(c.name)}</div><div class="d">${c.subs.length ? esc(c.subs.join(' · ')) : 'No sub-types'}</div></div><div class="amt num">${st.total ? '₹' + short(st.total) : '—'}<small>${st.count} ${st.count === 1 ? 'purchase' : 'purchases'}</small></div>${ICON.chev}</button>`; }).join('') + `</div>`;
+  html += `<div class="foot" style="padding:0 4px">Tap a category to rename it, add or remove sub-types, or delete it.</div>`;
+  return html;
+}
 function viewParties() {
   const u = UI.parties;
+  if (u.view === 'cats') return viewCategories();
   let list = S.parties.slice();
   if (u.q) list = list.filter(p => p.name.toLowerCase().includes(u.q.toLowerCase()));
   const last = {}; for (const e of S.entries) if (!last[e.partyId] || e.date > last[e.partyId]) last[e.partyId] = e.date;
   list.sort((x, y) => (last[y.id] || '').localeCompare(last[x.id] || '') || x.name.localeCompare(y.name));
   let html = topBar('Parties', `${S.parties.length} ${S.parties.length === 1 ? 'party' : 'parties'}`);
+  html += `<div class="seg">${[['parties', 'Parties'], ['cats', 'Categories']].map(([k, l]) => `<button class="${u.view === k ? 'on' : ''}" data-act="partiesView" data-v="${k}">${l}</button>`).join('')}</div>`;
   html += `<div class="input"><input type="search" placeholder="Search party" value="${esc(u.q)}" data-field="partyQ" autocomplete="off"></div>`;
   if (!list.length) { html += `<div class="card"><div class="empty"><b>${u.q ? 'No match' : 'No parties yet'}</b>${u.q ? '' : 'A party is anyone you pay or buy from. Add one here or while adding an entry.'}</div></div>`; return html; }
   html += `<div class="list">` + list.map(p => {
@@ -931,7 +947,7 @@ function closeSheet() {
   const o = sheetRoot.querySelector('.overlay'), s = sheetRoot.querySelector('.sheet');
   if (!s) return;
   o.classList.remove('show'); s.classList.remove('show'); document.body.classList.remove('sheet-open');
-  setTimeout(() => { sheetRoot.innerHTML = ''; releaseUrls(); }, 300);
+  setTimeout(() => { if (o.parentNode) o.remove(); if (s.parentNode) s.remove(); if (!sheetRoot.querySelector('.sheet')) releaseUrls(); else document.body.classList.add('sheet-open'); }, 300);
   if (F && F.addPhotos) F.addPhotos.forEach(t => URL.revokeObjectURL(t.url));
   sheetState = null;
 }
@@ -1085,9 +1101,7 @@ function settingsSheet() {
       <button class="row" data-act="csv"><div class="dot p">⇩</div><div class="mid"><div class="t">Export to Excel (CSV)</div><div class="d">${S.entries.length} entries</div></div>${ICON.chev}</button>
       <button class="row" data-act="sharePhotos"><div class="dot p">${ICON.camera}</div><div class="mid"><div class="t">Share all bill photos</div><div class="d">${S.entries.reduce((n, e) => n + (e.photos ? e.photos.length : 0), 0)} photos · not part of the backup file</div></div>${ICON.chev}</button>
     </div><div class="foot" style="padding:0 4px">Back up shares a small file. Send it to your own WhatsApp, Google Drive or save it to Files. ${auto}. Your data lives only on this phone, so a backup is the only copy if the phone is lost or Chrome data is cleared.</div></div>
-    <div class="section"><div class="sh"><h2 style="font-size:17px">Categories</h2></div><div class="list">
-      ${S.cats.map(c => `<div class="row">${cdot(c)}<div class="mid"><div class="t">${esc(c.name)}</div><div class="d">${c.subs.length ? esc(c.subs.join(', ')) : 'No sub-types'}</div></div><button class="pill-btn grey" data-act="catEdit" data-id="${c.id}">Edit</button></div>`).join('')}
-    </div><button class="btn secondary" data-act="catAdd">+ Add category</button></div>
+    <div class="section"><div class="sh"><h2 style="font-size:17px">Categories</h2></div><div class="list"><button class="row" data-act="goCats"><div class="dot p">${ICON.list}</div><div class="mid"><div class="t">Manage categories</div><div class="d">${S.cats.length} categories · rename, sub-types, delete</div></div>${ICON.chev}</button></div></div>
     <div class="section"><div class="sh"><h2 style="font-size:17px">Appearance</h2></div><div class="seg">${[['dark', 'Dark'], ['light', 'Light']].map(([k, l]) => `<button class="${(S.settings.theme || 'dark') === k ? 'on' : ''}" data-act="setTheme" data-v="${k}">${l}</button>`).join('')}</div><div class="foot" style="padding:0 4px">Light is easier to read in a bright shop.</div></div>
     <div class="section"><div class="sh"><h2 style="font-size:17px">App</h2></div><div class="list">
       ${deferredInstall && !isStandalone() ? `<button class="row" data-act="install"><div class="dot p">${ICON.phone}</div><div class="mid"><div class="t">Install on this phone</div><div class="d">Adds an icon, opens full screen</div></div>${ICON.chev}</button>` : `<div class="row"><div class="dot p">${ICON.phone}</div><div class="mid"><div class="t">${isStandalone() ? 'Installed' : 'Install'}</div><div class="d">${isStandalone() ? 'Running as an app' : 'Chrome menu ⋮ → Add to Home screen / Install app'}</div></div></div>`}
@@ -1096,6 +1110,27 @@ function settingsSheet() {
     `, { left: 'Done' });
 }
 function timeAgo(ts) { const d = Math.floor((Date.now() - ts) / 864e5); return d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; }
+let C = null;
+function openCat(id) { const c = cat(id); if (!c) return; C = { id, rename: false, addSub: false, err: '' }; openSheet(c.name, catHtml(), { left: 'Close', right: { act: 'catRenameToggle', label: 'Rename' } }); }
+function catHtml() {
+  const c = cat(C.id); if (!c) return ''; const st = catStats(c.id);
+  const subCount = sub => S.entries.filter(e => e.catId === c.id && (e.sub || '') === sub).length;
+  return `
+    ${C.rename ? `<div class="field"><label>Name</label><div class="inline-add"><div class="input"><input type="text" id="cat-rename" value="${esc(c.name)}" autocapitalize="words"></div><button class="pill-btn" data-act="catRenameSave">Save</button></div></div>` : ''}
+    <div class="tiles"><div class="tile"><div class="k">This month</div><div class="v warn num">₹${short(st.month)}</div></div><div class="tile"><div class="k">All time</div><div class="v num">₹${short(st.total)}</div></div><div class="tile"><div class="k">Purchases</div><div class="v num">${st.count}</div></div></div>
+    <div class="section"><div class="sh"><h2 style="font-size:17px">Sub-types</h2><span class="muted small">${c.subs.length || 'none'}</span></div>
+      ${c.subs.length ? `<div class="list">${c.subs.map(sb => `<div class="row"><div class="dot p" style="color:${catColor(c.id)};font-size:9px">●</div><div class="mid"><div class="t">${esc(sb)}</div><div class="d">${subCount(sb)} ${subCount(sb) === 1 ? 'purchase' : 'purchases'}</div></div><button class="pill-btn grey" data-act="catSubRemove" data-sub="${esc(sb)}">Remove</button></div>`).join('')}</div>` : `<div class="foot" style="padding:0 4px">Sub-types split a category, like Nerolac and Indigo under Paint. Optional.</div>`}
+      ${C.addSub ? `<div class="inline-add"><div class="input"><input type="text" id="cat-sub" placeholder="Sub-type name" autocapitalize="words" autocomplete="off"></div><button class="pill-btn" data-act="catSubSave">Add</button></div>` : `<button class="btn secondary" data-act="catSubToggle">+ Add sub-type</button>`}
+      ${C.err ? `<div class="err">${esc(C.err)}</div>` : ''}</div>
+    <button class="btn danger" data-act="catDeleteStart" data-id="${c.id}">Delete category</button>`;
+}
+function refreshCat() { setBody(catHtml()); const h = sheetRoot.querySelector('.head h3'); if (h) h.textContent = (cat(C.id) || {}).name || ''; const r = sheetRoot.querySelector('.head .r'); if (r) r.textContent = C.rename ? 'Done' : 'Rename'; }
+function catDeleteSheet(id) {
+  const c = cat(id); const used = S.entries.filter(e => e.catId === id); const others = S.cats.filter(x => x.id !== id);
+  if (!used.length) { if (confirm(`Delete the category ${c.name}?`)) { S.cats = S.cats.filter(x => x.id !== id); save(); closeSheet(); render(); toast('Category deleted'); } return; }
+  openSheet('Delete ' + c.name, `<div class="card"><div class="notice"><div class="ic" style="color:var(--warn)">!</div><div class="mid"><b>${used.length} ${used.length === 1 ? 'purchase uses' : 'purchases use'} ${esc(c.name)}</b><span>Choose where to move them. They keep their amounts, dates and photos; only the category changes.</span></div></div></div>
+    ${others.length ? `<div class="date-h">Move them to</div><div class="list">${others.map(o => `<button class="row" data-act="catDeleteMove" data-id="${id}" data-to="${o.id}">${cdot(o)}<div class="mid"><div class="t">${esc(o.name)}</div></div>${ICON.chev}</button>`).join('')}</div>` : `<div class="card"><div class="empty">This is the only category, so it cannot be deleted.</div></div>`}`, { left: 'Cancel' });
+}
 function catEditSheet(id) {
   const c = id ? cat(id) : null;
   const used = c ? S.entries.filter(e => e.catId === c.id).length : 0;
@@ -1345,9 +1380,9 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 
 /* ───────────────────────── Party picker ───────────────────────── */
 const pickerRoot = document.getElementById('picker-root');
-let pickerQ = '', pickerMode = 'party';
+let pickerQ = '', pickerMode = 'party', pickerNewCat = false;
 function openPicker(mode = 'party') {
-  pickerQ = ''; pickerMode = mode;
+  pickerQ = ''; pickerMode = mode; pickerNewCat = false;
   const title = mode === 'cat' ? 'Category' : (F.type === 'pay' ? 'Paid to' : 'Bought from');
   pickerRoot.innerHTML = `<div class="overlay" data-act="closePicker"></div><div class="sheet" role="dialog"><div class="grab"></div><div class="head"><button data-act="closePicker">Cancel</button><h3>${title}</h3><span style="min-width:64px"></span></div><div class="body" id="picker-body">${pickerMode === 'cat' ? catPickerHtml() : pickerHtml()}</div></div>`;
   requestAnimationFrame(() => { pickerRoot.querySelector('.overlay').classList.add('show'); pickerRoot.querySelector('.sheet').classList.add('show'); });
@@ -1356,7 +1391,7 @@ function openPicker(mode = 'party') {
 function closePicker() {
   const o = pickerRoot.querySelector('.overlay'), sh = pickerRoot.querySelector('.sheet'); if (!sh) return;
   o.classList.remove('show'); sh.classList.remove('show');
-  setTimeout(() => { pickerRoot.innerHTML = ''; }, 300);
+  setTimeout(() => { if (o.parentNode) o.remove(); if (sh.parentNode) sh.remove(); }, 300);
 }
 function pickerRow(p) {
   const b = balance(p.id);
@@ -1378,12 +1413,12 @@ function pickerHtml() {
 }
 function catOptions() {
   const out = [];
-  for (const c of S.cats) { out.push({ catId: c.id, sub: '', title: c.name, meta: c.subs.length ? 'Any type' : '' }); for (const sb of c.subs) out.push({ catId: c.id, sub: sb, title: sb, meta: c.name }); }
+  for (const c of S.cats) { out.push({ catId: c.id, sub: '', title: c.name, meta: c.subs.length ? `${c.subs.length} sub-types · tap for no particular type` : '' }); for (const sb of c.subs) out.push({ catId: c.id, sub: sb, title: sb, meta: c.name }); }
   return out;
 }
 function catRow(o) {
   const on = F.catId === o.catId && (F.sub || '') === o.sub;
-  return `<button class="row" data-act="pickCat" data-id="${o.catId}" data-sub="${esc(o.sub)}">${o.sub ? `<div class="dot p" style="color:${catColor(o.catId)};font-size:9px;opacity:.85">●</div>` : cdot(cat(o.catId))}<div class="mid"><div class="t">${esc(o.title)}</div>${o.meta ? `<div class="d">${esc(o.meta)}</div>` : ''}</div>${on ? `<span class="tick">${ICON.tick}</span>` : ''}</button>`;
+  return `<button class="row ${o.sub ? 'sub' : ''}" data-act="pickCat" data-id="${o.catId}" data-sub="${esc(o.sub)}">${o.sub ? `<div class="dot p" style="color:${catColor(o.catId)}">●</div>` : cdot(cat(o.catId))}<div class="mid"><div class="t">${esc(o.title)}</div>${o.meta ? `<div class="d">${esc(o.meta)}</div>` : ''}</div>${on ? `<span class="tick">${ICON.tick}</span>` : ''}</button>`;
 }
 function catPickerHtml() {
   const q = pickerQ.trim().toLowerCase();
@@ -1392,12 +1427,13 @@ function catPickerHtml() {
   const seen = new Set(), recent = [];
   if (!q) for (const e of sortEntries(S.entries.filter(e => e.type === 'buy'))) { const k = e.catId + '|' + (e.sub || ''); if (seen.has(k)) continue; seen.add(k); const o = opts.find(x => x.catId === e.catId && x.sub === (e.sub || '')); if (o) recent.push(o); if (recent.length >= 4) break; }
   const exact = opts.some(o => o.title.toLowerCase() === q);
-  let h = `<div class="input"><input type="search" id="picker-q" placeholder="Search, or type a new category" value="${esc(pickerQ)}" data-field="pickerQ" autocomplete="off" autocapitalize="words"></div>`;
-  const addRow = q && !exact ? `<div class="list"><button class="row" data-act="pickerAddCat"><div class="dot p" style="color:var(--accent)">+</div><div class="mid"><div class="t accent">Add “${esc(pickerQ.trim())}”</div><div class="d">New category</div></div></button></div>` : '';
+  let h = `<div class="input"><input type="search" id="picker-q" placeholder="Search categories" value="${esc(pickerQ)}" data-field="pickerQ" autocomplete="off" autocapitalize="words"></div>`;
+  const addRow = q && !exact ? `<div class="list"><button class="row" data-act="pickerAddCat"><div class="dot p" style="color:var(--accent)">+</div><div class="mid"><div class="t accent">Create new category “${esc(pickerQ.trim())}”</div><div class="d">Only if it is not in the list below</div></div></button></div>` : '';
   if (recent.length) h += `<div><div class="date-h">Recent</div><div class="list">${recent.map(catRow).join('')}</div></div>`;
   if (all.length) h += `<div><div class="date-h">${q ? 'Matches' : 'All categories'}</div><div class="list">${all.map(catRow).join('')}</div></div>` + addRow;
   else h += addRow;
-  h += `<div class="foot" style="padding:0 4px">Sub-types (like Nerolac under Paint) are added in Settings → Categories.</div>`;
+  h += pickerNewCat ? `<div class="inline-add" style="margin-top:4px"><div class="input"><input type="text" id="picker-newcat" placeholder="New category name" autocapitalize="words" autocomplete="off"></div><button class="pill-btn" data-act="pickerNewCatSave">Add</button></div>` : `<button class="btn secondary" data-act="pickerNewCat">+ New category</button>`;
+  h += `<div class="foot" style="padding:0 4px">Sub-types like Nerolac under Paint are managed in Parties → Categories.</div>`;
   return h;
 }
 function pickCat(catId, sub) { F.catId = catId; F.sub = sub || ''; F.err = ''; closePicker(); refreshForm(); }
@@ -1441,6 +1477,8 @@ const ACT = {
   openPicker() { openPicker('party'); },
   openCatPicker() { openPicker('cat'); },
   pickCat({ id, sub }) { pickCat(id, sub); },
+  pickerNewCat() { pickerNewCat = true; refreshPicker(); setTimeout(() => { const el = document.getElementById('picker-newcat'); el && el.focus(); }, 50); },
+  pickerNewCatSave() { const el = document.getElementById('picker-newcat'); pickerQ = el ? el.value : ''; pickerNewCat = false; if (!pickerQ.trim()) { refreshPicker(); return; } ACT.pickerAddCat(); },
   pickerAddCat() { const name = pickerQ.trim().replace(/\s+/g, ' '); if (!name) return; let c = S.cats.find(x => x.name.toLowerCase() === name.toLowerCase()); const existed = !!c; if (!c) { c = { id: uid(), name: name === name.toLowerCase() ? name.replace(/(^|\s)\S/g, ch => ch.toUpperCase()) : name, subs: [] }; S.cats.push(c); save(); } pickCat(c.id, ''); toast(existed ? `${c.name} already exists` : `Added ${c.name}`); },
   closePicker() { closePicker(); },
   pickerPick({ id }) { pickParty(id); },
@@ -1480,9 +1518,19 @@ const ACT = {
     if (!name) { toast('Enter a category name'); return; }
     if (S.cats.some(c => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) { toast('That category already exists'); return; }
     if (id) { const c = cat(id); c.name = name; c.subs = subs; } else S.cats.push({ id: uid(), name, subs });
-    save(); settingsSheet(); toast('Category saved');
+    save(); closeSheet(); render(); toast(id ? 'Category saved' : `Added ${name}`);
   },
-  catDelete({ id }) { if (S.entries.some(e => e.catId === id)) return; S.cats = S.cats.filter(c => c.id !== id); save(); settingsSheet(); toast('Category removed'); },
+  catDelete({ id }) { catDeleteSheet(id); },
+  partiesView({ v }) { UI.parties.view = v; render(); screen.scrollTop = 0; },
+  openCat({ id }) { openCat(id); },
+  goCats() { closeSheet(); TAB = 'parties'; UI.parties.view = 'cats'; render(); },
+  catRenameToggle() { if (!C) return; if (C.rename) { ACT.catRenameSave(); return; } C.rename = true; refreshCat(); setTimeout(() => { const el = document.getElementById('cat-rename'); if (el) { el.focus(); el.select(); } }, 50); },
+  catRenameSave() { const c = cat(C.id); const el = document.getElementById('cat-rename'); const name = (el ? el.value : c.name).trim().replace(/\s+/g, ' '); if (!name) { C.err = 'Enter a name.'; refreshCat(); return; } if (S.cats.some(x => x.id !== c.id && x.name.toLowerCase() === name.toLowerCase())) { C.err = 'That category already exists.'; refreshCat(); return; } c.name = name; C.rename = false; C.err = ''; save(); refreshCat(); render(); toast('Renamed'); },
+  catSubToggle() { C.addSub = true; C.err = ''; refreshCat(); setTimeout(() => { const el = document.getElementById('cat-sub'); el && el.focus(); }, 50); },
+  catSubSave() { const c = cat(C.id); const el = document.getElementById('cat-sub'); let name = (el ? el.value : '').trim().replace(/\s+/g, ' '); if (!name) { C.err = 'Type the sub-type name.'; refreshCat(); return; } if (name === name.toLowerCase()) name = name.replace(/(^|\s)\S/g, ch => ch.toUpperCase()); if (c.subs.some(x => x.toLowerCase() === name.toLowerCase())) { C.err = 'That sub-type already exists.'; refreshCat(); return; } c.subs.push(name); C.addSub = false; C.err = ''; save(); refreshCat(); toast(`Added ${name}`); },
+  catSubRemove({ sub }) { const c = cat(C.id); const n = S.entries.filter(e => e.catId === c.id && (e.sub || '') === sub).length; if (!confirm(n ? `Remove ${sub}? ${n} ${n === 1 ? 'purchase keeps' : 'purchases keep'} ${c.name} without a sub-type.` : `Remove ${sub}?`)) return; c.subs = c.subs.filter(x => x !== sub); for (const e of S.entries) if (e.catId === c.id && e.sub === sub) e.sub = ''; save(); refreshCat(); toast(`Removed ${sub}`); },
+  catDeleteStart({ id }) { catDeleteSheet(id); },
+  catDeleteMove({ id, to }) { const c = cat(id), t = cat(to); if (!c || !t) return; let n = 0; for (const e of S.entries) if (e.catId === id) { e.catId = to; if (!t.subs.includes(e.sub || '')) e.sub = ''; n++; } S.cats = S.cats.filter(x => x.id !== id); save(); closeSheet(); render(); toast(`${n} moved to ${t.name}. ${c.name} deleted`); },
   async sharePhotos() {
     const ids = S.entries.flatMap(e => (e.photos || []).map(id => ({ id, e })));
     if (!ids.length) { toast('No bill photos yet'); return; }
@@ -1539,6 +1587,9 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'np-name') ACT.newPartySave();
   if (ev.key === 'Enter' && ev.target.id === 'due-amt') ACT.dueAmountSave({ id: P.id });
   if (ev.key === 'Enter' && ev.target.id === 'sync-code') ACT.syncConnectSave();
+  if (ev.key === 'Enter' && ev.target.id === 'cat-rename') ACT.catRenameSave();
+  if (ev.key === 'Enter' && ev.target.id === 'cat-sub') ACT.catSubSave();
+  if (ev.key === 'Enter' && ev.target.id === 'picker-newcat') ACT.pickerNewCatSave();
   if (ev.key === 'Enter' && ev.target.id === 'f-amount') { ev.target.blur(); }
 });
 window.addEventListener('resize', () => { if (TAB === 'insights') drawChart(); });
