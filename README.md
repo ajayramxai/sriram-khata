@@ -1,4 +1,4 @@
-# Khata
+# Khata: a credit book for small shops
 
 A payments and purchases book for a small shop, built as an installable web app. One HTML file, no account, no server. Everything stays on the owner's phone, with an automatic backup to Google Drive that the owner never has to think about.
 

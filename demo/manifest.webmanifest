@@ -1,5 +1,5 @@
 {
-  "name": "Khata demo",
+  "name": "Khata credit book demo",
   "short_name": "Khata demo",
   "description": "Payments and purchases book for the shop. No account, no server: everything stays on this phone.",
   "start_url": "./",

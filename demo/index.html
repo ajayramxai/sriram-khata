@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
-<title>Khata demo</title>
+<title>Khata · credit book demo</title>
 <meta name="description" content="Payments and purchases book for the shop. Everything stays on this phone.">
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
@@ -602,7 +602,7 @@ const isStandalone = () => matchMedia('(display-mode: standalone)').matches || n
 
 /* ───────────────────────── Rendering ───────────────────────── */
 const screen = document.getElementById('screen');
-const SHOP_NAME = 'Khata demo';
+const SHOP_NAME = 'Credit Book demo';
 const TITLES = { home: SHOP_NAME, entries: 'Entries', insights: 'Insights', parties: 'Parties' };
 function render() {
   const fn = { home: viewHome, entries: viewEntries, insights: viewInsights, parties: viewParties }[TAB];
