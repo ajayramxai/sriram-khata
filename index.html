@@ -330,7 +330,7 @@ body[data-theme=light] .tabbar button.on{color:#B8860B}
 'use strict';
 /* ───────────────────────── Data ───────────────────────── */
 const KEY = 'sriram-khata-v1', PREV = 'sriram-khata-prev', AUTO = 'sriram-khata-autobackup';
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8';
 /* Drive backup endpoint: the Google Apps Script web app URL from apps-script/Code.gs (see DRIVE-SETUP.md). Empty = feature shows as "being set up". */
 const SYNC_URL = localStorage.getItem('sriram-khata-sync-url-dev') || 'https://script.google.com/macros/s/AKfycbwk2wQQx9pLrEbh9pZc5NhZ4NjfL8S4d1V22_5YUunETNO7N5Hwz1lWIf5lUz3NwCxg/exec';   // the dev key lets a local build point at a test deployment
 const MODES = [['cash', 'Cash'], ['cheque', 'Cheque'], ['online', 'Online']];
@@ -436,7 +436,8 @@ const cat = id => S.cats.find(c => c.id === id);
 const cname = id => { const c = cat(id); return c ? c.name : 'Other'; };
 const modeName = m => (MODES.find(x => x[0] === m) || [m, m])[1];
 const totals = list => ({ pay: sum(list.filter(e => e.type === 'pay'), e => e.amount), buy: sum(list.filter(e => e.type === 'buy'), e => e.amount) });
-const balance = pid => { const t = totals(S.entries.filter(e => e.partyId === pid)); return Math.round((t.buy - t.pay) * 100) / 100; };
+const opening = pid => { const p = party(pid); return p && p.opening ? +p.opening : 0; };
+const balance = pid => { const t = totals(S.entries.filter(e => e.partyId === pid)); return Math.round((opening(pid) + t.buy - t.pay) * 100) / 100; };
 const entriesIn = (a, b) => S.entries.filter(e => e.date >= a && e.date <= b);
 const sortEntries = list => list.slice().sort((x, y) => y.date.localeCompare(x.date) || y.ts - x.ts);
 const catColor = cid => { const i = S.cats.findIndex(c => c.id === cid); return CAT_COLORS[(i < 0 ? CAT_COLORS.length - 1 : i) % CAT_COLORS.length]; };
@@ -1045,14 +1046,17 @@ function saveEntry() {
 let P = null;
 function openParty(id) {
   const p = party(id); if (!p) return;
-  P = { id, name: p.name, every: (p.cycle && p.cycle.every) || 'none', amount: p.cycle && p.cycle.amount ? String(p.cycle.amount) : '', nextDue: p.nextDue || today(), err: '', edit: false, editDue: false };
+  P = { id, name: p.name, every: (p.cycle && p.cycle.every) || 'none', amount: p.cycle && p.cycle.amount ? String(p.cycle.amount) : '', nextDue: p.nextDue || today(), err: '', edit: false, editDue: false, openAmt: p.opening ? String(Math.abs(p.opening)) : '', openDir: p.opening < 0 ? 'theirs' : 'mine' };
   openSheet(p.name, partyHtml(), { left: 'Close', right: { act: 'partyEditToggle', label: 'Edit' } });
 }
 function dueAmount(p) { return p.dueAmount != null && p.dueAmount > 0 ? p.dueAmount : (p.cycle && p.cycle.amount) || 0; }
 function partyHtml() {
-  const p = party(P.id); const list = sortEntries(S.entries.filter(e => e.partyId === p.id)); const t = totals(list); const b = Math.round((t.buy - t.pay) * 100) / 100; const d = dueInfo(p);
+  const p = party(P.id); const list = sortEntries(S.entries.filter(e => e.partyId === p.id)); const t = totals(list); const b = balance(p.id); const d = dueInfo(p);
   if (P.edit) return `
     <div class="field"><label>Name</label><div class="input"><input type="text" value="${esc(P.name)}" data-field="pName" autocapitalize="words"></div></div>
+    <div class="field"><label>Opening balance (before this app)</label><div class="seg">${[['mine', 'I owe them'], ['theirs', 'They owe me']].map(([k, l]) => `<button class="${P.openDir === k ? 'on' : ''}" data-act="pOpenDir" data-v="${k}">${l}</button>`).join('')}</div>
+      <div class="input"><span class="muted">₹</span><input type="text" inputmode="decimal" placeholder="0 if nothing pending" value="${esc(P.openAmt)}" data-field="pOpenAmt"></div>
+      <div class="foot">Whatever was pending from the notebook on the day you started. Purchases and payments add to it from there.</div></div>
     <div class="field"><label>Regular payment</label><div class="seg">${[['none', 'None'], ['week', 'Weekly'], ['2week', '2 weeks'], ['month', 'Monthly']].map(([k, l]) => `<button class="${P.every === k ? 'on' : ''}" data-act="pEvery" data-v="${k}">${l}</button>`).join('')}</div>
       <div class="foot">The app reminds you on the Home screen when it is due. No alarm, no calendar.</div></div>
     ${P.every !== 'none' ? `<div class="grid2"><div class="field"><label>Usual amount</label><div class="input"><span class="muted">₹</span><input type="text" inputmode="decimal" placeholder="e.g. 10000" value="${esc(P.amount)}" data-field="pAmount"></div></div>
@@ -1062,6 +1066,7 @@ function partyHtml() {
     ${list.length ? `<div class="foot" style="text-align:center">This party has ${list.length} entries, so it can't be deleted.</div>` : `<button class="btn danger" data-act="partyDelete">Delete party</button>`}`;
   return `
     <div class="tiles"><div class="tile"><div class="k">Bought</div><div class="v warn num">₹${short(t.buy)}</div></div><div class="tile"><div class="k">Paid</div><div class="v good num">₹${short(t.pay)}</div></div><div class="tile"><div class="k">${b > 0 ? 'To pay' : b < 0 ? 'Advance' : 'Balance'}</div><div class="v ${b > 0 ? 'bad' : b < 0 ? 'good' : ''} num">₹${short(Math.abs(b))}</div></div></div>
+    ${p.opening ? `<div class="foot" style="padding:0 4px;margin-top:-6px">Includes opening balance: ${money(Math.abs(p.opening))} ${p.opening > 0 ? 'owed to them' : 'owed to you'} before this app.</div>` : ''}
     <div class="card">${p.cycle && p.cycle.every !== 'none' && p.nextDue ? `<div class="notice"><div class="ic">${ICON.bell}</div><div class="mid"><b>Next: ${dueAmount(p) ? money(dueAmount(p)) : 'amount not set'}${p.dueAmount != null && p.dueAmount > 0 && p.dueAmount !== p.cycle.amount ? ' <span class="muted" style="font-weight:500">(usually ' + (p.cycle.amount ? money(p.cycle.amount) : '—') + ')</span>' : ''}</b><span class="${d && d.status === 'overdue' ? 'bad' : ''}">${d ? relDue(d.days) : ''} · ${fmtDate(p.nextDue, { weekday: 'short', day: 'numeric', month: 'short' })} · every ${cycleName(p.cycle.every)}</span></div></div>
       ${P.editDue ? `<div class="inline-add"><div class="input"><span class="muted">₹</span><input type="text" inputmode="decimal" id="due-amt" value="${dueAmount(p) || ''}" placeholder="Amount due this time" autocomplete="off"></div><button class="pill-btn" data-act="dueAmountSave" data-id="${p.id}">Save</button></div><div class="foot">Only for this payment. After it is paid or skipped, it goes back to the usual ${p.cycle.amount ? money(p.cycle.amount) : 'amount'}.</div>` : ''}
       <div class="btn-row"><button class="btn secondary" data-act="dueAmountEdit" data-id="${p.id}" style="min-height:44px;font-size:15px">${P.editDue ? 'Cancel' : 'Change this amount'}</button>${d && d.status !== 'later' ? `<button class="btn secondary" data-act="skipDue" data-id="${p.id}" style="min-height:44px;font-size:15px">Skip this time</button>` : ''}</div>` : `<div class="notice"><div class="ic">${ICON.bell}</div><div class="mid"><b>No regular payment</b><span>Tap Edit to set a weekly or monthly reminder.</span></div></div>`}</div>
@@ -1077,6 +1082,9 @@ function partySave() {
   const amt = parseAmt(P.amount);
   if (P.every !== 'none' && P.amount && (!isFinite(amt) || amt <= 0)) { P.err = 'Check the amount.'; refreshParty(); return; }
   if (P.every !== 'none' && !P.nextDue) { P.every = P.every; P.err = 'Pick the next due date.'; refreshParty(); return; }
+  const oa = P.openAmt.trim() ? parseAmt(P.openAmt) : 0;
+  if (P.openAmt.trim() && (!isFinite(oa) || oa < 0)) { P.err = 'Check the opening balance.'; refreshParty(); return; }
+  p.opening = oa ? (P.openDir === 'theirs' ? -oa : oa) : 0;
   p.name = name; p.cycle = { every: P.every, amount: P.every !== 'none' && isFinite(amt) && amt > 0 ? amt : null }; p.nextDue = P.every !== 'none' ? P.nextDue : null;
   save(); P.edit = false; P.err = ''; refreshParty(); toast('Party saved'); render();
 }
@@ -1084,7 +1092,9 @@ function partySave() {
 /* ── New party sheet ── */
 function newPartySheet() {
   P = null;
-  openSheet('New party', `<div class="field"><label>Name</label><div class="input"><input type="text" id="np-name" placeholder="Shop or person" autocapitalize="words" autocomplete="off"></div><div class="foot">You can set a weekly or monthly reminder after adding.</div></div><button class="btn primary" data-act="newPartySave">Add party</button>`);
+  openSheet('New party', `<div class="field"><label>Name</label><div class="input"><input type="text" id="np-name" placeholder="Shop or person" autocapitalize="words" autocomplete="off"></div></div>
+    <div class="field"><label>Opening balance (optional)</label><div class="seg" id="np-dir"><button class="on" data-act="npDir" data-v="mine">I owe them</button><button data-act="npDir" data-v="theirs">They owe me</button></div><div class="input"><span class="muted">₹</span><input type="text" id="np-open" inputmode="decimal" placeholder="Pending amount from the notebook" autocomplete="off"></div><div class="foot">Leave empty if nothing is pending. You can set a weekly or monthly reminder after adding.</div></div>
+    <button class="btn primary" data-act="newPartySave">Add party</button>`);
   setTimeout(() => { const el = document.getElementById('np-name'); el && el.focus(); }, 320);
 }
 
@@ -1496,13 +1506,15 @@ const ACT = {
   insSeries({ v }) { UI.insights.series = v; drawChart(); document.querySelectorAll('[data-act="insSeries"]').forEach(b => b.classList.toggle('on', b.dataset.v === v)); },
   openParty({ id }) { openParty(id); },
   partyEditToggle() { if (!P) return; if (P.edit) { partySave(); } else { P.edit = true; refreshParty(); } },
+  pOpenDir({ v }) { P.openDir = v; refreshParty(); },
   pEvery({ v }) { P.every = v; if (v !== 'none' && !P.nextDue) P.nextDue = today(); refreshParty(); },
   partySave() { partySave(); },
   partyDelete() { const p = party(P.id); if (S.entries.some(e => e.partyId === p.id)) return; if (!confirm(`Delete ${p.name}?`)) return; S.parties = S.parties.filter(x => x.id !== p.id); save(); closeSheet(); render(); toast('Party deleted'); },
   partyPay() { const id = P.id; const p = party(id); closeSheet(); setTimeout(() => startForm('pay', { partyId: id, amount: dueAmount(p) && dueInfo(p) && dueInfo(p).status !== 'later' ? String(dueAmount(p)) : '' }), 300); },
   partyBuy() { const id = P.id; closeSheet(); setTimeout(() => startForm('buy', { partyId: id }), 300); },
   newParty() { newPartySheet(); },
-  newPartySave() { const el = document.getElementById('np-name'); const name = el.value.trim(); if (!name) { el.focus(); return; } const existed = S.parties.some(p => p.name.toLowerCase() === name.toLowerCase()); const p = addPartyByName(name); closeSheet(); render(); toast(existed ? `${p.name} already exists` : `Added ${p.name}`); setTimeout(() => openParty(p.id), 300); },
+  npDir({ v }) { document.querySelectorAll('#np-dir button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); },
+  newPartySave() { const el = document.getElementById('np-name'); const name = el.value.trim(); if (!name) { el.focus(); return; } const oEl = document.getElementById('np-open'); const oa = oEl && oEl.value.trim() ? parseAmt(oEl.value) : 0; if (oEl && oEl.value.trim() && (!isFinite(oa) || oa < 0)) { toast('Check the opening balance'); oEl.focus(); return; } const dir = (document.querySelector('#np-dir button.on') || {}).dataset || {}; const existed = S.parties.some(p => p.name.toLowerCase() === name.toLowerCase()); const p = addPartyByName(name); if (!existed && oa) { p.opening = dir.v === 'theirs' ? -oa : oa; save(); } closeSheet(); render(); toast(existed ? `${p.name} already exists` : `Added ${p.name}`); setTimeout(() => openParty(p.id), 300); },
   backup() { backup(); },
   restore() { document.getElementById('restore-file').click(); },
   csv() { exportCsv(); },
@@ -1560,6 +1572,7 @@ document.addEventListener('input', ev => {
   else if (f === 'searchQ') { Q.q = v; refreshSearch(); }
   else if (f === 'pName') P.name = v;
   else if (f === 'pAmount') P.amount = v;
+  else if (f === 'pOpenAmt') P.openAmt = v;
   else if (f === 'entQ') { UI.entries.q = v; const pos = ev.target.selectionStart; render(); const inp = screen.querySelector('[data-field="entQ"]'); if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (e) {} } }
   else if (f === 'partyQ') { UI.parties.q = v; const pos = ev.target.selectionStart; render(); const inp = screen.querySelector('[data-field="partyQ"]'); if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (e) {} } }
 });
@@ -1589,7 +1602,7 @@ document.addEventListener('keydown', ev => {
     if (pickerMode === 'cat') { const o = catOptions().find(x => x.title.toLowerCase() === q); if (o) pickCat(o.catId, o.sub); else ACT.pickerAddCat(); }
     else { const ex = S.parties.find(p => p.name.toLowerCase() === q); if (ex) pickParty(ex.id); else ACT.pickerAdd(); }
   }
-  if (ev.key === 'Enter' && ev.target.id === 'np-name') ACT.newPartySave();
+  if (ev.key === 'Enter' && (ev.target.id === 'np-name' || ev.target.id === 'np-open')) ACT.newPartySave();
   if (ev.key === 'Enter' && ev.target.id === 'due-amt') ACT.dueAmountSave({ id: P.id });
   if (ev.key === 'Enter' && ev.target.id === 'sync-code') ACT.syncConnectSave();
   if (ev.key === 'Enter' && ev.target.id === 'cat-rename') ACT.catRenameSave();
